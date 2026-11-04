@@ -1,0 +1,25 @@
+{
+    "name": "pip-remember",
+    "version": "0.1.0",
+    "private": true,
+    "type": "module",
+    "description": "Pi Pocket drop-in: a project memory store for sessions, built on @seangle/remember-core",
+    "license": "Apache-2.0",
+    "scripts": {
+        "build": "node scripts/build.mjs",
+        "test": "node --test test/*.test.ts",
+        "typecheck": "tsc --noEmit",
+        "check": "npm run typecheck && npm test"
+    },
+    "dependencies": {
+        "@seangle/remember-core": "0.1.1",
+        "@seangle/remember-migrators": "0.1.1"
+    },
+    "devDependencies": {
+        "@types/node": "^24.0.0",
+        "esbuild": "^0.28.0",
+        "typescript": "^5.7.0",
+        "@earendil-works/pi-ai": "1.4.0",
+        "@earendil-works/pi-durable": "1.4.0"
+    }
+}

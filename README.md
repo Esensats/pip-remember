@@ -1,11 +1,34 @@
 # pip-remember
 
-A file-based memory adapter for Pi Pocket. It replaces the built-in `memory` store (`pocket.memory`) with the plain-file
-store of [`agents-remember`](https://github.com/Esensats/agents-remember) (`@seangle/remember-core`), and keeps
-the asynchronous owner approval.
+A Pi Pocket drop-in that gives a **session** a plain-file memory store for the repository it works in, built on
+[`@seangle/remember-core`](https://github.com/Esensats/agents-remember) 0.1.1.
 
-Status: **phase 1, design only**. No adapter code yet.
+- **Status:** Phase 2 (revised). Project scope only. No pending queue, no approval UI.
+- **Store:** `<git common dir>/.agents/memory`; outside git, `<cwd>/.agents/memory`.
+- **PiP:** not served. PiP keeps the built-in `memory` extension and `pocket.memory`.
+- **Design:** [docs/design.md](docs/design.md)
+- **Runbook:** [docs/runbook.md](docs/runbook.md)
 
-- Design: [docs/design.md](docs/design.md)
-- Store paths: global `~/.pi/agent/memory`, project `<workspace>/.agents/memory`
-- Rollback: the built-in `memory` extension stays on until the owner turns it off; `pocket.memory` is never changed.
+## Tools
+
+| Tool | Arguments | Does |
+|---|---|---|
+| `memory_note` | `title`, `body` | Writes a note in `notes/`; returns its path and id |
+| `memory_append` | `text` | Appends 1 entry, 300 characters at most, to `MEMORY.md` |
+| `memory_search` | `query` | Searches facts and note bodies |
+| `memory_forget` | `id` | Removes 1 entry or note; core writes the recovery record |
+| `memory_status` | none | Shows the path, counts, size, and cap; names a legacy `.pi/memory` store |
+
+The prompt section `project_memory` holds `MEMORY.md` plus the note titles, capped at 1800 characters. The built-in
+`memory` section stays in place.
+
+## Build and test
+
+```sh
+npm ci
+npm run typecheck
+npm test
+bash scripts/install.sh
+```
+
+The tests use temporary folders only. They do not touch a real store and need no network.

@@ -1,6 +1,7 @@
 # pip-remember: a file-based memory adapter for Pi Pocket
 
-Status: Phase 1, research and design. This document does not describe shipped code.
+Status: Phase 1 design, then Phase 2 revised. Section 11 describes the shipped code. Sections 1-10 keep the phase 1
+plan, which section 11 replaces where the two differ.
 Target: Pi Pocket 0.27.0 (`POCKET_API` = 2, `/app/src/server/extension-web.ts:45`), `@seangle/remember-core` 0.1.1,
 `@seangle/remember-migrators` 0.1.1.
 Repository: `Esensats/pip-remember`, `https://github.com/Esensats/pip-remember`.
@@ -954,3 +955,84 @@ disabled nothing.
    (format, limits, multi-user matrix, crash between apply and remove).
 3. **Phase 3.** The `pocket.memory` import, dry run and verify, on a copy of `/data/pocket.sqlite`.
 4. **Phase 4.** Owner turns `remember` on, then `memory` off. The document stays for 30 days.
+
+## 11. Phase 2 revised: the implemented drop-in
+
+The owner chose option (b) of section 8.2. The built-in `memory` extension stays on, and the file store serves
+**sessions only**. There is no pending queue and no approval UI: a session's write is kept at once.
+
+This section replaces the phase 1 plan in sections 7.1-7.9 where the two differ.
+
+| Phase 1 plan | Phase 2 revised |
+|---|---|
+| global store `~/.pi/agent/memory` | **not used**; the built-in `memory` owns it |
+| `MEMORY.pending.md` + owner approval | **none**; writes apply at once |
+| section key `memory` | **`project_memory`**; the built-in `memory` section stays |
+| store `<workspace>/.agents/memory` | `<git common dir>/.agents/memory` |
+| tool `remember` + approval routes + sheet | 5 `memory_*` tools, no UI |
+
+### 11.1 Place and build
+
+- Source: `/workspace/repos/pip-remember/src/` (`index.ts`, `actions.ts`, `store.ts`).
+- Bundle: `esbuild` writes `dist/pip-remember.js`; `scripts/install.sh` copies it to `/data/extensions/pip-remember.ts`
+  (about 12 KB, mode 0644). It is 1 file. The imports of `@earendil-works/pi-durable`, `@earendil-works/pi-ai`,
+  `@seangle/remember-core`, and `@seangle/remember-migrators` stay external.
+- Packages: `@seangle/remember-core` and `@seangle/remember-migrators` `0.1.1` are copied to
+  `/data/extensions/node_modules/@seangle/`. `/data/extensions/node_modules` is a real folder with a link to every
+  entry of `/app/node_modules`, so the app's packages still resolve and `/app` is not changed.
+- The drop-in is **off** until the owner enables it (`/data/extensions/pip-remember.ts` is not in
+  `/data/config.json`).
+
+### 11.2 Store
+
+`<git common dir>/.agents/memory`: the common dir comes from `git rev-parse --path-format=absolute --git-common-dir`.
+A subfolder and a worktree use the same store. Outside git, `<cwd>/.agents/memory`. Files: `MEMORY.md`, `notes/`,
+`recovery/`, `remember.json`. There is no `MEMORY.pending.md`. The global store is never read or written.
+
+A write calls `ensureStoreVersion(store, { create: true })` and `initializeMemory(store)`. A missing git or folder falls
+back to the folder. A read-only store throws "The project memory store at <path> is not writable: permission denied."
+
+### 11.3 Tools
+
+| Tool | Arguments | Core calls | Blocking |
+|---|---|---|---|
+| `memory_note` | `title`, `body` | `writeNote` | no |
+| `memory_append` | `text` (300 characters at most) | `appendEntry` | no |
+| `memory_search` | `query` | `searchStores` (limit 10) | no |
+| `memory_forget` | `id` (8 hex) | `forgetEntries` (writes the recovery record) | no |
+| `memory_status` | none | `statMemory`, `readCatalogue`, `detectMigrations` | no |
+
+Every tool returns at once. `replay: "safe"` is set: `writeNote` and `appendEntry` refuse duplicates, and a repeat of a
+forget changes nothing. Writes to 1 store run through 1 in-process promise chain, keyed by the store path, because many
+sessions share 1 server process.
+
+### 11.4 Prompt section
+
+1 section, key `project_memory` (not `memory`). Content: `MEMORY.md` plus the note index from `readCatalogue`, then a
+1-line header, capped at **1800** characters with `middleTruncate` from core. The cap reserves 64 characters for the
+`...[truncated N chars]...` marker, so the final text is 1800 characters or fewer. The section is absent when the
+store is empty. Only stored records appear: there are no waiting records.
+
+### 11.5 PiP
+
+PiP is not served. It selects exactly `PIP_EXTENSIONS` (`/app/src/server/pip.ts:62-72`), and `pip-remember` is not in
+that list (section 8.2). PiP keeps the built-in `memory` tool, its `pocket.memory` store, and its owner approval.
+
+### 11.6 Tests and checks
+
+`npm test` runs 15 tests with `node --test`; `npm run typecheck` runs `tsc --noEmit`. No network.
+
+The tests cover: a note write and read, a search, a note forget with a recovery record, an append and the 300-character
+limit, a fact forget with a recovery record, the 1800-character cap and the truncation, a long `MEMORY.md`, 2
+concurrent writes, a read-only store, `memory_status` without a store, the 5 tool names and the `project_memory`
+section, a legacy `.pi/memory` detection, and the 3 path cases (subfolder, worktree, no git). All 15 pass.
+
+### 11.7 Limits
+
+- Project scope only: no global store, no cross-project search.
+- No review: a session writes at once. The owner has no approval step and no UI.
+- PiP keeps the built-in `memory`; the 2 stores are separate and are not merged.
+- 1 server process only. The lock does not coordinate a second server or the Pi CLI adapter.
+- The store is inside `.git` in a repository, so `git status` does not show it and it is not committed.
+- Core writes `recovery/.gitignore` with `*` as part of its recovery format. The adapter writes no other `.gitignore`.
+- `@seangle/remember-migrators` `0.1.1` is used only to detect a legacy `.pi/memory` store in `memory_status`; `src/actions.ts` imports `detectMigrations` from it.
