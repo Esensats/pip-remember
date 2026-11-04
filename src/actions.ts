@@ -3,7 +3,7 @@
  *
  * Every write runs under the store's lock. A read that can race with a write runs there too.
  */
-import { basename, dirname, join } from "node:path";
+import { dirname, join } from "node:path";
 import {
     appendEntry,
     entryId,
@@ -208,12 +208,9 @@ export async function status(store: StorePaths): Promise<string> {
     });
 }
 
-/** The legacy Pi adapter's store next to the workspace: `<workspace>/.pi/memory`. */
+/** The legacy Pi adapter's store next to the workspace: `<root>/.pi/memory`. */
 export function legacySource(store: StorePaths): string {
-    const base = dirname(dirname(store.dir));
-    const workspace = basename(base) === ".git" ? dirname(base) : base;
-
-    return join(workspace, ".pi", "memory");
+    return join(dirname(dirname(store.dir)), ".pi", "memory");
 }
 
 /** The section's text, or undefined when the store has nothing. The cap is applied here. */

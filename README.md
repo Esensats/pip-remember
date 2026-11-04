@@ -4,7 +4,8 @@ A Pi Pocket drop-in that gives a **session** a plain-file memory store for the r
 [`@seangle/remember-core`](https://github.com/Esensats/agents-remember) 0.1.1.
 
 - **Status:** Phase 2 (revised). Project scope only. No pending queue, no approval UI.
-- **Store:** `<git common dir>/.agents/memory`; outside git, `<cwd>/.agents/memory`.
+- **Store:** `<root>/.agents/memory`, in the working tree; the root is the parent of a `.git` common dir. Outside git,
+  `<cwd>/.agents/memory`.
 - **PiP:** not served. PiP keeps the built-in `memory` extension and `pocket.memory`.
 - **Design:** [docs/design.md](docs/design.md)
 - **Runbook:** [docs/runbook.md](docs/runbook.md)

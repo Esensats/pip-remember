@@ -10,10 +10,10 @@ This runbook is for the owner. Do not run it during a code change.
 
 | Item | Value |
 |---|---|
-| Base in a git repository | the git common dir: `git rev-parse --path-format=absolute --git-common-dir` |
-| Store in a repository | `<git common dir>/.agents/memory`, for example `/repo/.git/.agents/memory` |
+| Base in a git repository | the root: the parent of the git common dir when it is named `.git` |
+| Store in a repository | `<root>/.agents/memory`, for example `/repo/.agents/memory` |
 | Store outside git | `<cwd>/.agents/memory` |
-| Worktrees | all use the common dir, so they share 1 store |
+| Worktrees | all map the common dir to the main root, so they share 1 store |
 | Files | `MEMORY.md`, `notes/`, `recovery/`, `remember.json` |
 | Global store | **not used**; `~/.pi/agent/memory` stays with the built-in `memory` extension |
 | Prompt section | `project_memory`, capped at 1800 characters |
@@ -33,8 +33,9 @@ bash scripts/install.sh
 `scripts/install.sh` does 4 things, and is idempotent:
 
 1. `node scripts/build.mjs` bundles `src/` into `dist/pip-remember.js` with `esbuild`.
-2. It makes `/data/extensions/node_modules` a **real folder** if it was a link to `/app/node_modules`. It links every
-   entry of `/app/node_modules` into it, so the existing drop-ins still resolve `@earendil-works/*`.
+2. It makes `/data/extensions/node_modules` a **real folder** with only the `@seangle` packages. If another drop-in in
+   the folder imports `@earendil-works`, it keeps 1 link to `/app/node_modules/@earendil-works` for that drop-in. This
+   bundle does not need the link.
 3. It copies `@seangle/remember-core` and `@seangle/remember-migrators` `0.1.1` into
    `/data/extensions/node_modules/@seangle/`.
 4. It copies the bundle to `/data/extensions/pip-remember.ts` (mode 0644).
@@ -67,7 +68,8 @@ server's start (`/app/src/server/app.ts:891`).
 4. Call `memory_status`. It shows the store path, the entry and note counts, the size of `MEMORY.md`, and the cap of
    1800 characters. It also names a legacy `.pi/memory` store if one exists; it does not import it.
 5. The next request's system prompt has the `project_memory` section. It is absent while the store is empty.
-6. Check the store: `<git common dir>/.agents/memory`. `MEMORY.md`, `notes/`, and `remember.json` are there.
+6. Check the store: `<root>/.agents/memory`. `MEMORY.md`, `notes/`, and `remember.json` are there. `git status` shows
+   `.agents/` as untracked.
 
 The built-in `memory` tool and the Memory sheet still work on `pocket.memory`. PiP does not get the new tools.
 
@@ -78,15 +80,16 @@ The built-in `memory` tool and the Memory sheet still work on `pocket.memory`. P
 3. The bundle and the store stay. To remove them:
    ```sh
    rm /data/extensions/pip-remember.ts
-   rm -rf "<git common dir>/.agents/memory"
+   rm -rf "<root>/.agents/memory"
    ```
    Delete a store only when its notes are not needed.
 4. Do not delete or change `~/.pi/agent/memory`.
 5. The built-in `memory` extension needs no action: it was on the whole time.
 
-If `scripts/install.sh` replaced the `/data/extensions/node_modules` link with a real folder, the links inside it keep
-the app's packages reachable. Pi Pocket's `prepareDropInFolder` leaves a real folder as it is
-(`/app/src/server/reload.ts:214-240`).
+`scripts/install.sh` makes `/data/extensions/node_modules` a real folder with only the `@seangle` packages. If an
+older drop-in in the folder imports `@earendil-works`, the script keeps 1 link to
+`/app/node_modules/@earendil-works` for it; this bundle does not use that link. Pi Pocket's `prepareDropInFolder`
+leaves a real folder as it is (`/app/src/server/reload.ts:214-240`).
 
 ## 7. Limits
 
@@ -97,4 +100,5 @@ the app's packages reachable. Pi Pocket's `prepareDropInFolder` leaves a real fo
   adapter on the same store are not coordinated.
 - `memory_forget` uses core's search by id; an 8-character id is unique in the store.
 - The `recovery/` folder is local undo history. Core writes `recovery/.gitignore` with `*`.
-- The store is inside `.git` in a repository, so `git status` does not show it, and it is not committed.
+- The store is in the working tree. `git status` shows `.agents/` as untracked. The adapter writes no `.gitignore`;
+  committing or ignoring the store is the owner's choice.

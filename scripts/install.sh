@@ -20,19 +20,9 @@ node scripts/build.mjs
 
 mkdir -p "$dest"
 
-# Pi Pocket makes this a link to /app/node_modules. A real folder is needed for @seangle, and it keeps the app's
-# packages reachable through links of their own.
-if [ -L "$dest/node_modules" ]; then
-    rm "$dest/node_modules"
-fi
-mkdir -p "$dest/node_modules"
-
-for entry in "$app_modules"/*; do
-    name="$(basename "$entry")"
-    if [ ! -e "$dest/node_modules/$name" ] && [ ! -L "$dest/node_modules/$name" ]; then
-        ln -s "$entry" "$dest/node_modules/$name"
-    fi
-done
+# The bundle imports only @seangle/* at runtime, so this folder holds only those packages.
+rm -rf "$dest/node_modules"
+mkdir -p "$dest/node_modules/@seangle"
 
 for package in remember-core remember-migrators; do
     version="$(node -p "require('$here/node_modules/@seangle/$package/package.json').version")"
@@ -42,10 +32,13 @@ for package in remember-core remember-migrators; do
     fi
 done
 
-rm -rf "$dest/node_modules/@seangle"
-mkdir -p "$dest/node_modules/@seangle"
 cp -R "$here/node_modules/@seangle/remember-core" "$dest/node_modules/@seangle/remember-core"
 cp -R "$here/node_modules/@seangle/remember-migrators" "$dest/node_modules/@seangle/remember-migrators"
+
+# A drop-in that was here before this one may import @earendil-works. Keep 1 link for it. This bundle does not need it.
+if grep -l "@earendil-works/" "$dest"/*.ts 2>/dev/null | grep -v "pip-remember.ts" >/dev/null; then
+    ln -s "$app_modules/@earendil-works" "$dest/node_modules/@earendil-works"
+fi
 
 cp "$here/dist/pip-remember.js" "$dest/pip-remember.ts"
 chmod 0644 "$dest/pip-remember.ts"

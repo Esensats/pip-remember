@@ -968,7 +968,7 @@ This section replaces the phase 1 plan in sections 7.1-7.9 where the two differ.
 | global store `~/.pi/agent/memory` | **not used**; the built-in `memory` owns it |
 | `MEMORY.pending.md` + owner approval | **none**; writes apply at once |
 | section key `memory` | **`project_memory`**; the built-in `memory` section stays |
-| store `<workspace>/.agents/memory` | `<git common dir>/.agents/memory` |
+| store `<workspace>/.agents/memory` | `<root>/.agents/memory`, in the working tree |
 | tool `remember` + approval routes + sheet | 5 `memory_*` tools, no UI |
 
 ### 11.1 Place and build
@@ -978,16 +978,18 @@ This section replaces the phase 1 plan in sections 7.1-7.9 where the two differ.
   (about 12 KB, mode 0644). It is 1 file. The imports of `@earendil-works/pi-durable`, `@earendil-works/pi-ai`,
   `@seangle/remember-core`, and `@seangle/remember-migrators` stay external.
 - Packages: `@seangle/remember-core` and `@seangle/remember-migrators` `0.1.1` are copied to
-  `/data/extensions/node_modules/@seangle/`. `/data/extensions/node_modules` is a real folder with a link to every
-  entry of `/app/node_modules`, so the app's packages still resolve and `/app` is not changed.
+  `/data/extensions/node_modules/@seangle/`. The bundle imports only those 2 at runtime, so the folder holds no mass
+  links to `/app/node_modules` and `/app` is not changed. If another drop-in in the folder imports
+  `@earendil-works`, the script keeps 1 link for it; this bundle does not use it.
 - The drop-in is **off** until the owner enables it (`/data/extensions/pip-remember.ts` is not in
   `/data/config.json`).
 
 ### 11.2 Store
 
-`<git common dir>/.agents/memory`: the common dir comes from `git rev-parse --path-format=absolute --git-common-dir`.
-A subfolder and a worktree use the same store. Outside git, `<cwd>/.agents/memory`. Files: `MEMORY.md`, `notes/`,
-`recovery/`, `remember.json`. There is no `MEMORY.pending.md`. The global store is never read or written.
+`<root>/.agents/memory`, in the working tree. The root is the parent of the git common dir when that dir is named
+`.git` (`repoRoot`, `src/store.ts`). A subfolder and a worktree use the same store. Outside git,
+`<cwd>/.agents/memory`. Files: `MEMORY.md`, `notes/`, `recovery/`, `remember.json`. `git status` shows `.agents/` as
+untracked. There is no `MEMORY.pending.md`. The global store is never read or written.
 
 A write calls `ensureStoreVersion(store, { create: true })` and `initializeMemory(store)`. A missing git or folder falls
 back to the folder. A read-only store throws "The project memory store at <path> is not writable: permission denied."
@@ -1020,12 +1022,13 @@ that list (section 8.2). PiP keeps the built-in `memory` tool, its `pocket.memor
 
 ### 11.6 Tests and checks
 
-`npm test` runs 15 tests with `node --test`; `npm run typecheck` runs `tsc --noEmit`. No network.
+`npm test` runs 17 tests with `node --test`; `npm run typecheck` runs `tsc --noEmit`. No network.
 
 The tests cover: a note write and read, a search, a note forget with a recovery record, an append and the 300-character
 limit, a fact forget with a recovery record, the 1800-character cap and the truncation, a long `MEMORY.md`, 2
 concurrent writes, a read-only store, `memory_status` without a store, the 5 tool names and the `project_memory`
-section, a legacy `.pi/memory` detection, and the 3 path cases (subfolder, worktree, no git). All 15 pass.
+section, a legacy `.pi/memory` detection, the working-tree path, the 3 path cases (subfolder, worktree, no git),
+and that `git status --porcelain` lists `.agents/` as untracked. All 17 pass.
 
 ### 11.7 Limits
 
@@ -1033,6 +1036,7 @@ section, a legacy `.pi/memory` detection, and the 3 path cases (subfolder, workt
 - No review: a session writes at once. The owner has no approval step and no UI.
 - PiP keeps the built-in `memory`; the 2 stores are separate and are not merged.
 - 1 server process only. The lock does not coordinate a second server or the Pi CLI adapter.
-- The store is inside `.git` in a repository, so `git status` does not show it and it is not committed.
+- The store is in the working tree, so `git status` shows `.agents/` as untracked. The adapter writes no `.gitignore`;
+  committing or ignoring the store is the owner's choice.
 - Core writes `recovery/.gitignore` with `*` as part of its recovery format. The adapter writes no other `.gitignore`.
 - `@seangle/remember-migrators` `0.1.1` is used only to detect a legacy `.pi/memory` store in `memory_status`; `src/actions.ts` imports `detectMigrations` from it.

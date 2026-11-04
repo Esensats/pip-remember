@@ -1,14 +1,15 @@
 /**
  * The project store, and the lock that serialises its writes.
  *
- * The store lives at `<git common dir>/.agents/memory`. The common dir is the repository's shared git folder, so every
- * worktree of a repository uses the same store. A folder outside git uses `<cwd>/.agents/memory`.
+ * The store lives at `<root>/.agents/memory`, in the working tree. The root is the repository's working-tree root: the
+ * parent of the git common dir when that dir is named `.git`. A worktree's common dir is the main repository's `.git`, so
+ * every worktree uses the same store. A folder outside git uses `<cwd>/.agents/memory`.
  *
  * The global store is out of scope: the built-in `memory` extension and its owner approval are the only writer there.
  */
 import { execFile } from "node:child_process";
 import { realpath } from "node:fs/promises";
-import { join, resolve } from "node:path";
+import { basename, dirname, join, resolve } from "node:path";
 import { promisify } from "node:util";
 import {
     ensureStoreVersion,
@@ -25,9 +26,14 @@ export const CONFIG_DIR = ".agents";
 export async function storeFor(cwd: string): Promise<StorePaths> {
     const folder = await realpath(cwd).catch(() => resolve(cwd));
     const common = await commonDir(folder);
-    const base = common ?? folder;
+    const root = common === undefined ? folder : repoRoot(common);
     // `global` is unused: this adapter serves the project scope only.
-    return resolveStores(base, join(base, CONFIG_DIR, "global-unused"), CONFIG_DIR).local;
+    return resolveStores(root, join(root, CONFIG_DIR, "global-unused"), CONFIG_DIR).local;
+}
+
+/** The working-tree root of a git common dir: its parent when it is named `.git`. */
+export function repoRoot(common: string): string {
+    return basename(common) === ".git" ? dirname(common) : common;
 }
 
 /** The repository's shared git folder (`/repo/.git`), or undefined outside a repository. */
