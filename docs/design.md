@@ -860,6 +860,67 @@ host.notice("info", `${count} records wait for the owner's approval.`);
    optional core change is a card under a `remember` call: `web/transcript.js:1094-1101` hard-codes
    `call.name === "memory"`. That change is not needed for phase 1.
 
+### 8.2 Phase 2 gate: PiP does not see a drop-in tool
+
+Question: does PiP, the always-on assistant, see a tool that a drop-in registers? **No.**
+
+PiP runs with an exact list of extension names: `/app/src/server/pip.ts:62-72`:
+
+```ts
+export const PIP_EXTENSIONS = [
+    "coding-tools",
+    "pocket-core",
+    PIP_EXTENSION,        // "pocket-pip"
+    "pocket-artifacts",
+    "pocket-schedules",
+    "pocket-guard",
+    "pocket-codemode",
+    "pocket-memory",
+];
+```
+
+An array in `AgentState.extensions` selects exactly those extensions, in order
+(`@earendil-works/pi-durable/dist/harness/types.d.ts:354`). `selectExtensions` takes the stored array, looks up each name
+in the registry, and returns only those (`.../dist/harness/agent.js:266-283`).
+
+PiP's agent state is that array: `agent.extensions = [...PIP_EXTENSIONS];` (`/app/src/server/pip.ts:371`) and
+`state.extensions = [...PIP_EXTENSIONS];` (`pip.ts:422`). The second runs for every PiP at server start
+(`#tune`, `pip.ts:410-425`). A drop-in's extension name is not in the array. So its tools are not composed for PiP, and
+PiP cannot call them.
+
+A drop-in also cannot take the built-in's name: `RESERVED_EXTENSIONS = /^(pocket-.*|coding-tools)$/`
+(`/app/src/server/reload.ts:114`). So it cannot replace `pocket-memory` for PiP.
+
+The tools PiP does get, from the 8 selected extensions, after `PIP_WITHOUT = ["bash", "write", "edit",
+"artifact_inline"]` (`pip.ts:77`):
+
+| Extension | Tools PiP gets | Source |
+|---|---|---|
+| `coding-tools` | `read` | `.../dist/tools/index.js:14-17`; `write`, `edit`, `bash` removed |
+| `pocket-core` | none | `/app/src/server/app.ts:766-780` |
+| `pocket-pip` | `sessions`, `session_read`, `session_start`, `session_send`, `session_follow`, `session_stop`, `session_archive`, `session_schedule`, `approvals` | `/app/src/server/extensions/pip.ts:680-691` |
+| `pocket-pip` (GitHub) | `repo_watch`, `session_watch_pr` | `extensions/pip.ts:694`, `:234-235` |
+| `pocket-artifacts` | `artifact` | `extensions/artifacts.ts:648`; `artifact_inline` removed |
+| `pocket-schedules` | `schedule` | `extensions/schedules.ts:161` |
+| `pocket-guard` | none | hooks only |
+| `pocket-codemode` | `codemode` | `extensions/codemode.ts:426` |
+| `pocket-memory` | `memory` | `extensions/memory.ts:166` |
+
+So PiP gets 14 tools, or 16 when the server has the GitHub tools (`extensions/pip.ts:234-235`). None is a drop-in tool.
+
+The 2 options:
+
+- **(a) A small change in `/app`.** Add the drop-in's extension name, `pip-remember`, to `PIP_EXTENSIONS`
+  (`/app/src/server/pip.ts:62-72`), after `"pocket-memory"` so its `memory` section wins. I cannot make this change:
+  `/app` is an npm install, it is rebuilt on restart, and the task says not to change it.
+- **(b) Keep the built-in `memory` extension for PiP, and use the file store only for sessions.** PiP keeps the
+  `pocket-memory` tool and section. The drop-in serves the other sessions, where the agent state is unset and the host
+  default selects all installed extensions. This needs no `/app` change, but PiP and the sessions then use 2 different
+  stores, and the owner has 2 queues.
+
+I stopped at the gate. I wrote no adapter code, installed nothing, changed no configuration, restarted nothing, and
+disabled nothing.
+
 ## 9. Appendix: exact lines used
 
 | Fact | File:line |
