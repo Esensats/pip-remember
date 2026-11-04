@@ -975,12 +975,12 @@ This section replaces the phase 1 plan in sections 7.1-7.9 where the two differ.
 
 - Source: `/workspace/repos/pip-remember/src/` (`index.ts`, `actions.ts`, `store.ts`).
 - Bundle: `esbuild` writes `dist/pip-remember.js`; `scripts/install.sh` copies it to `/data/extensions/pip-remember.ts`
-  (about 12 KB, mode 0644). It is 1 file. The imports of `@earendil-works/pi-durable`, `@earendil-works/pi-ai`,
-  `@seangle/remember-core`, and `@seangle/remember-migrators` stay external.
-- Packages: `@seangle/remember-core` and `@seangle/remember-migrators` `0.1.1` are copied to
-  `/data/extensions/node_modules/@seangle/`. The bundle imports only those 2 at runtime, so the folder holds no mass
-  links to `/app/node_modules` and `/app` is not changed. If another drop-in in the folder imports
-  `@earendil-works`, the script keeps 1 link for it; this bundle does not use it.
+  (54,695 bytes, mode 0644). It is 1 file. It **contains** `@seangle/remember-core` and
+  `@seangle/remember-migrators` `0.1.1`. Only Node's builtins stay external, and the build turns their imports into
+  `process.getBuiltinModule` calls, so the file has no `import` statement and needs no `node_modules`.
+- The leading `/** ... */` comment is the module's description in the Extensions panel and in the Share sheet. The
+  gallery entry's `description` and `tags` are in `gallery/pip-remember.json`, under `entry`; `Share…` writes them to
+  `entry.description` and `entry.tags`.
 - The drop-in is **off** until the owner enables it (`/data/extensions/pip-remember.ts` is not in
   `/data/config.json`).
 
@@ -1022,13 +1022,14 @@ that list (section 8.2). PiP keeps the built-in `memory` tool, its `pocket.memor
 
 ### 11.6 Tests and checks
 
-`npm test` runs 17 tests with `node --test`; `npm run typecheck` runs `tsc --noEmit`. No network.
+`npm test` runs 18 tests with `node --test`; `npm run typecheck` runs `tsc --noEmit`. No network.
 
 The tests cover: a note write and read, a search, a note forget with a recovery record, an append and the 300-character
 limit, a fact forget with a recovery record, the 1800-character cap and the truncation, a long `MEMORY.md`, 2
 concurrent writes, a read-only store, `memory_status` without a store, the 5 tool names and the `project_memory`
 section, a legacy `.pi/memory` detection, the working-tree path, the 3 path cases (subfolder, worktree, no git),
-and that `git status --porcelain` lists `.agents/` as untracked. All 17 pass.
+and that `git status --porcelain` lists `.agents/` as untracked, plus a smoke test that loads the built bundle
+with stub `host` and `web` objects and gets 5 tools and 1 section. All 18 pass.
 
 ### 11.7 Limits
 
@@ -1039,4 +1040,7 @@ and that `git status --porcelain` lists `.agents/` as untracked. All 17 pass.
 - The store is in the working tree, so `git status` shows `.agents/` as untracked. The adapter writes no `.gitignore`;
   committing or ignoring the store is the owner's choice.
 - Core writes `recovery/.gitignore` with `*` as part of its recovery format. The adapter writes no other `.gitignore`.
-- `@seangle/remember-migrators` `0.1.1` is used only to detect a legacy `.pi/memory` store in `memory_status`; `src/actions.ts` imports `detectMigrations` from it.
+- `@seangle/remember-migrators` `0.1.1` is bundled and used only to detect a legacy `.pi/memory` store in
+  `memory_status`; `src/actions.ts` imports `detectMigrations` from it.
+- The drop-in file has no bare import. `/data/extensions/node_modules` is not needed by it; Pi Pocket recreates that
+  link for its own drop-ins at each start.

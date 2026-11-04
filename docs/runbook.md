@@ -21,8 +21,7 @@ This runbook is for the owner. Do not run it during a code change.
 
 ## 2. Install
 
-Prerequisites: the repo `/workspace/repos/pip-remember`, Node 22 or later, `git`, and Pi Pocket's own
-`/app/node_modules`.
+Prerequisites: the repo `/workspace/repos/pip-remember`, Node 22 or later, `git`, and the repo's npm dependencies.
 
 ```sh
 cd /workspace/repos/pip-remember
@@ -30,17 +29,15 @@ npm ci
 bash scripts/install.sh
 ```
 
-`scripts/install.sh` does 4 things, and is idempotent:
+`scripts/install.sh` does 2 things, and is idempotent:
 
-1. `node scripts/build.mjs` bundles `src/` into `dist/pip-remember.js` with `esbuild`.
-2. It makes `/data/extensions/node_modules` a **real folder** with only the `@seangle` packages. If another drop-in in
-   the folder imports `@earendil-works`, it keeps 1 link to `/app/node_modules/@earendil-works` for that drop-in. This
-   bundle does not need the link.
-3. It copies `@seangle/remember-core` and `@seangle/remember-migrators` `0.1.1` into
-   `/data/extensions/node_modules/@seangle/`.
-4. It copies the bundle to `/data/extensions/pip-remember.ts` (mode 0644).
+1. `node scripts/build.mjs` bundles `src/`, `@seangle/remember-core` `0.1.1`, and `@seangle/remember-migrators` `0.1.1`
+   into `dist/pip-remember.js` with `esbuild`. Only Node's builtins stay external; the build turns their imports into
+   `process.getBuiltinModule` calls.
+2. It copies that 1 file to `/data/extensions/pip-remember.ts` (mode 0644).
 
-It does not change `/data/config.json`, does not restart the server, and does not write the store.
+It creates no `node_modules`. It does not change `/data/config.json`, does not restart the server, and does not write the
+store.
 
 ## 3. Enable
 
@@ -86,10 +83,8 @@ The built-in `memory` tool and the Memory sheet still work on `pocket.memory`. P
 4. Do not delete or change `~/.pi/agent/memory`.
 5. The built-in `memory` extension needs no action: it was on the whole time.
 
-`scripts/install.sh` makes `/data/extensions/node_modules` a real folder with only the `@seangle` packages. If an
-older drop-in in the folder imports `@earendil-works`, the script keeps 1 link to
-`/app/node_modules/@earendil-works` for it; this bundle does not use that link. Pi Pocket's `prepareDropInFolder`
-leaves a real folder as it is (`/app/src/server/reload.ts:214-240`).
+The drop-in file has no bare import, so it needs no `/data/extensions/node_modules`. Pi Pocket recreates that link to
+`/app/node_modules` at each start for the other drop-ins (`prepareDropInFolder`, `/app/src/server/reload.ts:214-240`).
 
 ## 7. Limits
 

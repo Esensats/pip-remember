@@ -1,0 +1,15 @@
+{
+    "format": 1,
+    "entry": {
+        "name": "pip-remember",
+        "title": "Pip remember",
+        "description": "Project memory for sessions: 5 tools and the project_memory section, in the repository's working tree. The built-in memory extension and PiP stay on pocket.memory.",
+        "tags": [
+            "memory",
+            "notes",
+            "project",
+            "sessions",
+            "worktree"
+        ]
+    }
+}

@@ -27,9 +27,18 @@ The prompt section `project_memory` holds `MEMORY.md` plus the note titles, capp
 
 ```sh
 npm ci
-npm run typecheck
-npm test
+npm run check
 bash scripts/install.sh
 ```
 
+`npm run check` runs the type check, builds the 1-file bundle, and runs the tests. `scripts/install.sh` copies only
+`/data/extensions/pip-remember.ts`; it creates no `node_modules`. The bundle contains `@seangle/remember-core` and
+`@seangle/remember-migrators` 0.1.1, and only Node's builtins are external.
+
 The tests use temporary folders only. They do not touch a real store and need no network.
+
+## Gallery
+
+The leading `/** ... */` comment is the description in the Extensions panel and in the Share sheet. The Share sheet
+writes `entry.description` (170 characters) and `entry.tags` in the gallery entry; the values are in
+`gallery/pip-remember.json`.

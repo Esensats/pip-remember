@@ -1,13 +1,6 @@
 /**
- * pip-remember: a Pi Pocket drop-in. It gives a session 5 tools and 1 prompt section for the memory of the repository
- * it works in.
- *
- * Scope: the project store only. The global store `~/.pi/agent/memory` belongs to the built-in `memory` extension and
- * its owner approval. This module never reads or writes it, and it never writes a pending queue: a session's note is
- * kept at once, with no review.
- *
- * The extension, its tools, and its section are plain objects. The bundle imports only the 2 `@seangle` packages at
- * runtime, so it does not need Pi Pocket's `node_modules` beside it.
+ * Project memory for sessions: 5 tools and the `project_memory` section, in the repository's working tree.
+ * The built-in `memory` extension and PiP stay on `pocket.memory`.
  */
 import type { Context } from "@earendil-works/chord";
 import type {
