@@ -507,8 +507,8 @@ Rules, copied from the current extension:
 
 The one difference: **the card under the call is not available to a drop-in.** `web/transcript.js:1094-1101` checks
 `call.name === "memory"`, and `LessonCall` (`web/sheets/memory.js:466`) calls the built-in route. The adapter cannot
-add a card for `remember`. Approval happens in the adapter's sheet, from the menu row with a count badge. This is open
-question 1.
+add a card for `remember`. Approval happens in the adapter's own surface: the global command `/remember-queue` first,
+then a sheet (section 8.1). This is open question 1.
 
 ### 7.5 Multi-user rule in the file store
 
@@ -553,7 +553,8 @@ Pi Pocket already spends 8622 characters on the rest of the prompt.
 
 ### 7.7 The web UI
 
-A browser module `remember-ui/index.js` (`web.client("remember-ui", { access: "steer" })`):
+Phase 1 uses the global command `/remember-queue` (section 8.1.5): 1 server file, no browser module, owner only.
+Phase 2 adds a browser module `remember-ui/index.js` (`web.client("remember-ui", { access: "steer" })`):
 
 - `pocket.menu({ id: "remember", label: "Remember", group: "session", sheet: "remember", badge })`: a waiting count
   for the owner, 0 for others (the route filters).
@@ -669,7 +670,8 @@ There is no reverse migration in phase 1. If the owner needs one, it is a small 
 
 1. **Under-the-call approval.** The card is app code keyed on `call.name === "memory"` and the built-in route
    (`web/transcript.js:1094-1101`, `web/sheets/memory.js:466`). A drop-in cannot supply it. Options: (a) approve in
-   the adapter's sheet only; (b) a small PiP change that lets a module draw the card. Recommend (a) for phase 1.
+   the adapter's own surface only (the command in section 8.1, then the sheet); (b) a small PiP change that lets a
+   module draw the card. Recommend (a) for phase 1.
 2. **Approved lessons of other projects.** A drop-in can read the document directly (section 7.8), which is internal
    but stable (kind + version 1). The public `host.memory` gives only the conversation's project. Confirm that reading
    the document is acceptable, or add a small host method later.
@@ -691,6 +693,172 @@ There is no reverse migration in phase 1. If the owner needs one, it is a small 
     mode? Recommend `view` for the sheet, `steer` for writes.
 12. **PiP count.** Should PiP's "Pending memories" row show the adapter's count before `memory` is turned off? It
     calls the built-in route today (`web/pip.js:861-880`). Phase 1 leaves it on the built-in data; phase 2 adds a row.
+
+### 8.1 The approval surface: 4 candidates
+
+The card under a `memory` call is app code (`web/transcript.js:1094-1101`), and `pocket.memory` is empty (section 6.1).
+A drop-in must bring its own surface. Four exist.
+
+| # | Surface | Type, file:line | A list | 2 actions | Owner only |
+|---|---|---|---|---|---|
+| 1 | `web.command` | `ExtensionCommand`, `host.ts:327-332`; `web.command`, `host.ts:711` | yes, a text card | typed arguments | yes, with `scope: "global"` |
+| 2 | `web.client` | `web.client`, `host.ts:694`; `Pocket`, `types/pocket.d.ts:2472` | yes, any HTML | buttons | yes, with `access: "owner"` |
+| 3 | `host.approvals` | `Approvals`, `host.ts:229`; `request`, `host.ts:242` | no, per session | Allow/Deny | no |
+| 4 | `host.notice` | `notice`, `host.ts:447-451`; `App.notice`, `app.ts:1400-1419` | no | no | no |
+
+#### 8.1.1 `web.command`: a slash command in the composer
+
+Type: `ExtensionCommand` (`host.ts:327-332`): `description`, `args?` (a hint, 200 characters at most,
+`extension-web.ts:607`), `scope: "conversation" | "global"`, and `handler(args: string, context: CommandContext)`.
+`CommandContext` (`host.ts:311-320`) gives `user {id, name, role}`, `conversationId`, `cwd`, `signal`, `snapshot`,
+`context`, and `commit`.
+
+The handler returns `CommandResult` (`host.ts:306-308`): a toast (`level`, `message`, 500 characters at most) or a card
+(`output: string`, 30,000 characters at most, `extension-commands.ts:34`). The card is text, not HTML, and it has no
+buttons. The argument string is free text, 4,000 characters at most (`extension-commands.ts:31`). So a command can show
+a list and take an argument. It cannot show a tap target.
+
+The name must have a hyphen: `COMMAND_NAME = /^(?=[^-]*-)[a-z][a-z0-9_-]{0,63}$/` (`extension-web.ts:111`).
+`remember` is a built-in command name (`extension-web.ts:77`), so the drop-in command is `/remember-queue`.
+
+```ts
+// remember.ts: the drop-in entry
+export default function create(host: PocketHost, web: ExtensionWeb) {
+    web.command("remember-queue", {
+        description: "List waiting memory records; approve or discard one",
+        args: "[approve|discard] <id>",
+        scope: "global",
+        handler: async (args, ctx) => {
+            const [action, id] = args.trim().split(/\s+/);
+
+            if (action === undefined) {
+                return { type: "card", output: await listWaiting(host, ctx.user) };
+            }
+
+            if (ctx.user.role !== "owner") {
+                throw web.error(403, "Only the owner approves lessons.");
+            }
+
+            return { type: "card", output: await applyWaiting(host, action, id, ctx) };
+        },
+    });
+}
+```
+
+On a phone the owner types `/remember-queue`, taps the command in the suggestion list, and reads the card. Approving
+needs the id: `/remember-queue approve a1b2c3d4`.
+
+#### 8.1.2 `web.client`: extra browser JavaScript
+
+Type: `client(entry: string, options?: { access?: WebAccess }): void` (`host.ts:694`). `WebAccess` is `"owner" |
+"steer" | "view"` (`host.ts:548`). The browser module gets `pocket`, type `Pocket` (`types/pocket.d.ts:2472`), with
+`rail` (`:2640`), `menu` (`:2645`), `sheet` (`:2652`), `page` (`:2655`), and `panel` (`:2666`). It can render any HTML,
+so a sheet with a list and 2 buttons for each row works. `access: "owner"` loads the module only in the owner's tabs
+(`host.ts:545-548`).
+
+```ts
+// remember.ts: the drop-in entry
+web.client("remember-ui", { access: "owner" });
+```
+
+```js
+// remember-ui/index.js: the browser module
+export default function setup(pocket) {
+    const { html, useEffect, useState } = pocket;
+
+    function Waiting() {
+        const [rows, setRows] = useState(null);
+
+        useEffect(() => {
+            pocket.api("queue").then(setRows);
+        }, []);
+
+        if (rows === null) return html`<${pocket.Loader} />`;
+
+        return rows.map(
+            (row) => html`<div class="lesson">
+                <div>${row.text}</div>
+                <button onClick=${() => pocket.api("approve", { id: row.id, expected: row })}>
+                    Approve
+                </button>
+                <button onClick=${() => pocket.api("discard", { id: row.id })}>Discard</button>
+            </div>`,
+        );
+    }
+
+    pocket.menu({ id: "remember", label: "Remember", sheet: "remember" });
+    pocket.sheet({ id: "remember", title: "Waiting records", component: Waiting });
+}
+```
+
+The sheet is the only surface here that gives a tappable list with both actions on a phone.
+
+#### 8.1.3 `host.approvals`: an approval without a tool call
+
+Type: `Approvals` (`host.ts:229`), `request(asked: ApprovalRequest, context: Context): Promise<ApprovalAnswer>`
+(`host.ts:242`). `ApprovalRequest` (`host.ts:99-117`) requires `id`, `conversationId`, `taskId`, `tool`, `subject`,
+`reason`, and `createdAt`. `callId` is optional, so no tool call is attached.
+
+This surface is not usable for the queue:
+
+- A route or a command has no `TaskId`: `WebRequest` (`host.ts:553-581`) and `CommandContext` (`host.ts:311-320`) do not
+  give one. A cast (`0 as TaskId`) compiles, but it is not a real task.
+- The card says `Lancet Guard asks before this <tool> call` (`web/transcript.js:1797`), so a memory record looks like a
+  shell command.
+- The answer is not owner-only. `answerApproval` requires only `requireSteer` (`app.ts:2610`) and applies
+  `approvalRule`, which defaults to `anyone` (`app.ts:2590`). The answer carries `by: user.name` (`app.ts:2637`), a
+  name, not an id.
+- Each answer writes a chat activity, "allowed the remember call: ..." (`app.ts:2662`).
+- The approvals are in memory (`host.ts:227-231`); a restart drops them.
+- There is no global approvals list: `room.ts:705` gives the approvals of 1 conversation, and a peeks tile shows 1
+  approval (`web/agent-tile.js:22`, `web/peeks.js:508-560`).
+
+So the answer to the question is: a module can *create* an approval with no tool call (`callId` omitted), but the owner
+sees it as a guard card in that session, not in a list of waiting records. It is not the approval surface for memory.
+
+```ts
+// Not supported: no TaskId in a route or command.
+const answer = await host.approvals.request({
+    id: `remember:${record.id}`,
+    conversationId,
+    taskId: 0 as TaskId,          // a lie: the type wants a real TaskId
+    tool: "remember",
+    subject: record.text,
+    reason: "Approve this lesson?",
+    createdAt: Date.now(),
+}, context);
+```
+
+#### 8.1.4 `host.notice`: a message with actions
+
+Type: `notice(level: "info" | "warning" | "error", message: string, conversationId?: ConversationId): void`
+(`host.ts:447-451`). `App.notice` sends `{ level, message }` to each client (`app.ts:1400-1419`). The web toast accepts a
+`link` with 1 action (`web/store.js:958-968`), but `App.notice` never sets it. The browser module's own
+`pocket.notify(level, message)` (`types/pocket.d.ts:2635`) has no action either. So the answer is no: 0 actions, and
+certainly not 2.
+
+```ts
+host.notice("info", `${count} records wait for the owner's approval.`);
+```
+
+#### 8.1.5 Answers
+
+5. **Smallest surface:** `web.command` with `scope: "global"`. It is 1 server file, no browser module, and it gives a
+   list and 2 actions (`approve <id>`, `discard <id>`). The actions are typed, not tapped; on a phone that is the
+   minimum. `web.client` is the smallest **tappable** surface: a sheet with 2 buttons for each row. Both are drop-ins.
+6. **Owner only:** yes, with `scope: "global"`. `#authorize` throws 403 for `user.role !== "owner"`
+   (`extension-commands.ts:273-276`). `run` also requires `requireSteer` (`:303`). The session view hides global
+   commands from guests and viewers: `user.role === "owner" || (user.role === "guest" && command.scope ===
+   "conversation")` (`app.ts:2247-2252`). A `scope: "conversation"` command is for any driver of that session
+   (`:277-281`).
+7. **The `pocket.memory` document:** yes, a drop-in can read and write it. A module declares a compatible document
+   with `defineDoc` (`@earendil-works/pi-durable/dist/documents.js:3`) and uses `snapshot` (`host.ts:565`, `:316`) and
+   `commit` (`host.ts:568`, `:319`). The address is kind + scope, so the storage layer does not check which module
+   wrote it. The design does not write it: it is empty, and 2 writers would race with the built-in `memory` extension.
+   A read is safe for a one-time check.
+8. **If the answer to 5 is "none":** it is not "none". No core change is needed for the command or the sheet. The only
+   optional core change is a card under a `remember` call: `web/transcript.js:1094-1101` hard-codes
+   `call.name === "memory"`. That change is not needed for phase 1.
 
 ## 9. Appendix: exact lines used
 
