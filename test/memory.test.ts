@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { existsSync } from "node:fs";
+import { readFile } from "node:fs/promises";
 import { chmod, mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -217,7 +218,7 @@ test("the module registers 8 tools and the project_memory section", () => {
     );
 });
 
-test("root reaches a nested bank through the read tools, never through the write tools", async () => {
+test("root reaches a nested bank through the read tools", async () => {
     const parent = await mkdtemp(join(tmpdir(), "pip-remember-root-tool-"));
     const child = join(parent, "repos", "child");
 
@@ -248,15 +249,82 @@ test("root reaches a nested bank through the read tools, never through the write
         assert.equal(parentOnly.isError, true);
         assert.match(textOf(parentOnly), /Memo not found/);
 
-        // A write tool has no root: the session store is the only target.
-        const noteParameters = extension.tools!.find((tool) => tool.name === "memory_note")!.parameters as {
-            properties: Record<string, unknown>;
-        };
-        assert.deepEqual(Object.keys(noteParameters.properties).sort(), ["body", "title"]);
+        // Every tool takes root: a session works in one workspace and may keep knowledge in another.
+        for (const tool of extension.tools!) {
+            const properties = (tool.parameters as { properties: Record<string, unknown> }).properties;
+            assert.ok("root" in properties, `${tool.name} must accept root`);
+        }
 
         const missing = await call("memory_read", { root: "repos/nope" });
         assert.equal(missing.isError, true);
         assert.match(textOf(missing), /Root not found/);
+    } finally {
+        await rm(parent, { recursive: true, force: true });
+    }
+});
+
+test("root writes into the named workspace's store and leaves this one alone", async () => {
+    const parent = await mkdtemp(join(tmpdir(), "pip-remember-root-write-"));
+    const child = join(parent, "repos", "child");
+
+    try {
+        await mkdir(join(child, ".agents", "memory"), { recursive: true });
+        await writeFile(join(child, ".agents", "memory", "remember.json"), '{\n  "version": 1\n}\n');
+        await writeFile(join(child, ".agents", "memory", "MEMORY.md"), "");
+        await mkdir(join(parent, ".agents", "memory"), { recursive: true });
+        await writeFile(join(parent, ".agents", "memory", "remember.json"), '{\n  "version": 1\n}\n');
+        await writeFile(join(parent, ".agents", "memory", "MEMORY.md"), "The parent keeps its own facts.\n");
+
+        const extension = create();
+        const api = { agent: async () => ({ cwd: parent }) } as never;
+        const call = (name: string, args: Record<string, unknown>) =>
+            extension.tools!.find((tool) => tool.name === name)!.execute(args, api, {} as never);
+        const textOf = (result: { output?: readonly unknown[] }) =>
+            ((result.output ?? []) as { type: string; text?: string }[]).map((block) => block.text ?? "").join("\n");
+        const parentMemory = await readFile(join(parent, ".agents", "memory", "MEMORY.md"), "utf8");
+        const childMemory = await readFile(join(child, ".agents", "memory", "MEMORY.md"), "utf8");
+
+        // A fact and a note, both in the child bank.
+        assert.match(textOf(await call("memory_append", { text: "The child bank takes its own facts.", root: "repos/child" })), /Saved/);
+        assert.match(textOf(await call("memory_note", { title: "Child note", body: "Body in the child.", root: "repos/child" })), /Saved/);
+
+        assert.match(await readFile(join(child, ".agents", "memory", "MEMORY.md"), "utf8"), /child bank takes its own facts/);
+        assert.equal(
+            await readFile(join(parent, ".agents", "memory", "MEMORY.md"), "utf8"),
+            parentMemory,
+            "the session's own store is untouched",
+        );
+        assert.ok(existsSync(join(child, ".agents", "memory", "notes")));
+
+        // Its note is readable, revisable, forgettable, and restorable, all through root.
+        const found = textOf(await call("memory_search", { query: "child bank takes", root: "repos/child" }));
+        const id = /\[([a-f0-9]{8})\]/.exec(found)?.[1];
+        assert.ok(id, found);
+
+        const revised = await call("memory_update", { id, content: "The child bank takes revised facts.", root: "repos/child" });
+        assert.match(textOf(revised), /Updated/);
+        assert.match(await readFile(join(child, ".agents", "memory", "MEMORY.md"), "utf8"), /revised facts/);
+
+        const recovery = /Recovery id: ([a-f0-9]{8})/.exec(textOf(revised))?.[1];
+        assert.ok(recovery);
+        assert.match(textOf(await call("memory_restore", { recoveryId: recovery, root: "repos/child" })), /Restored 1 item/);
+
+        const forgotten = await call("memory_forget", { id, root: "repos/child" });
+        assert.match(textOf(forgotten), /Forgot 1 item/);
+        assert.doesNotMatch(await readFile(join(child, ".agents", "memory", "MEMORY.md"), "utf8"), /child bank takes/);
+
+        // A store that does not exist yet is created, as it is for the session's own workspace.
+        const fresh = join(parent, "repos", "fresh");
+        await mkdir(fresh, { recursive: true });
+        assert.match(textOf(await call("memory_append", { text: "A fact for a new bank.", root: "repos/fresh" })), /Saved/);
+        assert.match(await readFile(join(fresh, ".agents", "memory", "MEMORY.md"), "utf8"), /new bank/);
+        assert.equal(childMemory, "", "the child store started empty");
+
+        // A bad root is refused and writes nothing.
+        const missing = await call("memory_append", { text: "nope", root: "repos/nope" });
+        assert.equal(missing.isError, true);
+        assert.match(textOf(missing), /Root not found/);
+        assert.equal(existsSync(join(parent, "repos", "nope")), false);
     } finally {
         await rm(parent, { recursive: true, force: true });
     }

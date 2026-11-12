@@ -16,7 +16,7 @@ This runbook is for the owner. Do not run it during a code change.
 | Worktrees | all map the common dir to the main root, so they share 1 store |
 | Files | `MEMORY.md`, `notes/`, `recovery/`, `remember.json` |
 | Global store | **not used**; `~/.pi/agent/memory` stays with the built-in `memory` extension |
-| Tools | `memory_note`, `memory_append`, `memory_search`, `memory_read`, `memory_update`, `memory_forget`, `memory_restore`, `memory_status`; read, search, and status take `root` |
+| Tools | `memory_note`, `memory_append`, `memory_search`, `memory_read`, `memory_update`, `memory_forget`, `memory_restore`, `memory_status`; every tool takes `root` |
 | Prompt section | `project_memory`, capped at 1800 characters: frozen per conversation, later changes as `<system_reminder>` |
 | Nested banks | Child workspaces under `repos/<name>` with a bank of their own, listed by path and count only |
 | Waiting records | none; a write is kept at once |

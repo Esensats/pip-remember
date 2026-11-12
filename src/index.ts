@@ -22,29 +22,29 @@ import { storeFor, withStore } from "./store.ts";
 /** The extension API level this module needs: Pi Pocket 0.27.0 loads level 2. */
 export const pocketApi = 2;
 
-const NOTE_DESCRIPTION = `Keep a Markdown note in this repository's memory store, under .agents/memory in the working tree. Use it for knowledge that will matter in later sessions here. It is kept at once, with no review. Do not store secrets.`;
+const NOTE_DESCRIPTION = `Keep a Markdown note in this repository's memory store, under .agents/memory in the working tree. Use it for knowledge that will matter in later sessions here. Give root to keep it in another workspace's store instead, such as one of the nested banks listed above; that store is created if it does not exist yet. It is kept at once, with no review. Do not store secrets.`;
 
-const APPEND_DESCRIPTION = `Append 1 fact, 300 characters at most, to this repository's MEMORY.md, under .agents/memory in the working tree. It is kept at once, with no review. Do not store secrets.`;
+const APPEND_DESCRIPTION = `Append 1 fact, 300 characters at most, to this repository's MEMORY.md, under .agents/memory in the working tree. Give root to append to another workspace's store instead, such as one of the nested banks listed above. It is kept at once, with no review. Do not store secrets.`;
 
 const SEARCH_DESCRIPTION = `Search this repository's memory: its facts and the bodies of its notes. Give root to search another workspace, such as one of the nested banks listed above. Read-only.`;
 
-const FORGET_DESCRIPTION = `Remove 1 entry or note from this repository's memory by its 8-character id. A recovery record is written. Do not use it for the global memory.`;
+const FORGET_DESCRIPTION = `Remove 1 entry or note from this repository's memory by its 8-character id. Give root for another workspace's store. A recovery record is written. Do not use it for the global memory.`;
 
 const STATUS_DESCRIPTION = `Show this repository's memory store: the path, counts, the size of MEMORY.md, the prompt cap, and the child workspaces that keep a bank of their own. Give root to inspect another workspace. Read-only.`;
 
 const READ_DESCRIPTION = `Read this repository's memory. Give id for one memo together with its note body, path for one note file (for example notes/2026-11-01-run.md), query to filter facts and note titles, or nothing for the whole catalogue. Give root to read another workspace, such as one of the nested banks listed above. Read-only.`;
 
-const UPDATE_DESCRIPTION = `Replace the content of 1 memo, by its 8-character id. For a note, give the Markdown body without the frontmatter; the id, path, title, and creation date stay, and the last-modified date changes. For a fact, give the replacement line, 300 characters at most. Returns a recovery id.`;
+const UPDATE_DESCRIPTION = `Replace the content of 1 memo, by its 8-character id. For a note, give the Markdown body without the frontmatter; the id, path, title, and creation date stay, and the last-modified date changes. For a fact, give the replacement line, 300 characters at most. Give root for another workspace's store. Returns a recovery id.`;
 
-const RESTORE_DESCRIPTION = `Undo 1 forget or update with the recovery id that memory_forget or memory_update returned. It refuses to overwrite a later edit and keeps the recovery record when it cannot restore.`;
+const RESTORE_DESCRIPTION = `Undo 1 forget or update with the recovery id that memory_forget or memory_update returned, and give the same root that change used. It refuses to overwrite a later edit and keeps the recovery record when it cannot restore.`;
 
-type NoteArgs = { title: string; body: string };
-type AppendArgs = { text: string };
+type NoteArgs = { title: string; body: string; root?: string };
+type AppendArgs = { text: string; root?: string };
 type SearchArgs = { query: string; root?: string };
-type ForgetArgs = { id: string };
+type ForgetArgs = { id: string; root?: string };
 type ReadToolArgs = { id?: string; path?: string; query?: string; root?: string };
-type UpdateArgs = { id: string; content: string };
-type RestoreArgs = { recoveryId: string };
+type UpdateArgs = { id: string; content: string; root?: string };
+type RestoreArgs = { recoveryId: string; root?: string };
 
 /** A JSON schema for a tool's arguments, as `ToolRegistration` expects it. */
 function parameters(
@@ -106,10 +106,10 @@ async function storeOf(api: ToolExecutionApi, context: Context, root?: string): 
     return storeFor(target);
 }
 
-/** `root` for the read-only tools: another workspace's store, or this one. */
+/** `root`: another workspace's store instead of this one. */
 const ROOT_PARAMETER = {
     type: "string",
-    description: "Read another workspace instead: a directory, absolute, relative to this session, or ~/path. Its repository's store is used. Read-only.",
+    description: "Use another workspace instead of this one: a directory, absolute, relative to this session, or ~/path. Its repository's store is used, the same store a session started there would read and write.",
 } as const;
 
 const text = (value: string) => ({ output: [{ type: "text" as const, text: value }] });
@@ -121,15 +121,16 @@ const note: ToolRegistration = {
         {
             title: { type: "string", description: "A short title, 1 to 200 characters." },
             body: { type: "string", description: "The note, in Markdown." },
+            root: ROOT_PARAMETER,
         },
         ["title", "body"],
     ),
     replay: "safe",
     execute: async (args, api, context) => {
-        const { title, body } = args as NoteArgs;
+        const { title, body, root } = args as NoteArgs;
 
         try {
-            const result = await addNote(await storeOf(api, context), title, body);
+            const result = await addNote(await storeOf(api, context, root), title, body);
 
             return {
                 output: [{ type: "text", text: result.text }],
@@ -145,15 +146,18 @@ const append: ToolRegistration = {
     name: "memory_append",
     description: APPEND_DESCRIPTION,
     parameters: parameters(
-        { text: { type: "string", description: "One fact, 300 characters at most." } },
+        {
+            text: { type: "string", description: "One fact, 300 characters at most." },
+            root: ROOT_PARAMETER,
+        },
         ["text"],
     ),
     replay: "safe",
     execute: async (args, api, context) => {
-        const { text: entry } = args as AppendArgs;
+        const { text: entry, root } = args as AppendArgs;
 
         try {
-            const result = await appendFact(await storeOf(api, context), entry);
+            const result = await appendFact(await storeOf(api, context, root), entry);
 
             return {
                 output: [{ type: "text", text: result.text }],
@@ -191,15 +195,18 @@ const remove: ToolRegistration = {
     name: "memory_forget",
     description: FORGET_DESCRIPTION,
     parameters: parameters(
-        { id: { type: "string", description: "The 8-character id of an entry or a note." } },
+        {
+            id: { type: "string", description: "The 8-character id of an entry or a note." },
+            root: ROOT_PARAMETER,
+        },
         ["id"],
     ),
     replay: "safe",
     execute: async (args, api, context) => {
-        const { id } = args as ForgetArgs;
+        const { id, root } = args as ForgetArgs;
 
         try {
-            return text(await forget(await storeOf(api, context), id));
+            return text(await forget(await storeOf(api, context, root), id));
         } catch (error) {
             return failure(error);
         }
@@ -256,15 +263,16 @@ const update: ToolRegistration = {
         {
             id: { type: "string", description: "The 8-character id of the entry or note to replace." },
             content: { type: "string", description: "The replacement fact line, or the full Markdown body of a note without frontmatter." },
+            root: ROOT_PARAMETER,
         },
         ["id", "content"],
     ),
     replay: "safe",
     execute: async (args, api, context) => {
-        const { id, content } = args as UpdateArgs;
+        const { id, content, root } = args as UpdateArgs;
 
         try {
-            return text(await revise(await storeOf(api, context), id, content));
+            return text(await revise(await storeOf(api, context, root), id, content));
         } catch (error) {
             return failure(error);
         }
@@ -275,15 +283,18 @@ const undo: ToolRegistration = {
     name: "memory_restore",
     description: RESTORE_DESCRIPTION,
     parameters: parameters(
-        { recoveryId: { type: "string", description: "The 8-character recovery id from memory_forget or memory_update." } },
+        {
+            recoveryId: { type: "string", description: "The 8-character recovery id from memory_forget or memory_update." },
+            root: ROOT_PARAMETER,
+        },
         ["recoveryId"],
     ),
     replay: "safe",
     execute: async (args, api, context) => {
-        const { recoveryId } = args as RestoreArgs;
+        const { recoveryId, root } = args as RestoreArgs;
 
         try {
-            return text(await restore(await storeOf(api, context), recoveryId));
+            return text(await restore(await storeOf(api, context, root), recoveryId));
         } catch (error) {
             return failure(error);
         }

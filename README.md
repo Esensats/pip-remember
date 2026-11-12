@@ -14,22 +14,23 @@ A Pi Pocket drop-in that gives a **session** a plain-file memory store for the r
 
 | Tool | Arguments | Does |
 |---|---|---|
-| `memory_note` | `title`, `body` | Writes a note in `notes/`; returns its path and id |
-| `memory_append` | `text` | Appends 1 entry, 300 characters at most, to `MEMORY.md` |
+| `memory_note` | `title`, `body`, `root` | Writes a note in `notes/`; returns its path and id |
+| `memory_append` | `text`, `root` | Appends 1 entry, 300 characters at most, to `MEMORY.md` |
 | `memory_search` | `query`, `root` | Searches facts and note bodies; returns `[id] path: line` |
 | `memory_read` | `id` \| `path` \| `query` \| none, `root` | One memo with its note body, one note file, filtered entries, or the catalogue. 30,000 characters at most |
-| `memory_update` | `id`, `content` | Replaces 1 memo in place: the fact line, or a note body without frontmatter. ID, path, title, and creation date stay |
-| `memory_forget` | `id` | Removes 1 entry or note; core writes the recovery record |
-| `memory_restore` | `recoveryId` | Undoes one forget or update; refuses to overwrite a later edit |
+| `memory_update` | `id`, `content`, `root` | Replaces 1 memo in place: the fact line, or a note body without frontmatter. ID, path, title, and creation date stay |
+| `memory_forget` | `id`, `root` | Removes 1 entry or note; core writes the recovery record |
+| `memory_restore` | `recoveryId`, `root` | Undoes one forget or update; refuses to overwrite a later edit |
 | `memory_status` | `root` | Shows the path, counts, size, cap, and the nested banks; names a legacy `.pi/memory` store |
 
 The tools cover the store without leaving the agent: read a note body, revise it in place, and undo either change with
 the recovery id that `memory_forget` or `memory_update` returns.
 
-`memory_read`, `memory_search`, and `memory_status` also take `root`: a directory (absolute, relative to the session, or
-`~/path`) whose own store is read instead — how a session reaches one of the nested banks the section lists. Writes
-have no `root`, so a session never writes into another workspace's memory; `root` is resolved with that workspace's own
-repository rule, so a subfolder of a repository lands on the repository's store. There is no explicit init (the first write creates the
+Every tool takes `root`: a directory (absolute, relative to the session, or `~/path`) whose own store is used instead —
+how a session reaches one of the nested banks the section lists, and how a session that spans two repositories keeps
+each fact in the bank it belongs to. It resolves with that workspace's own repository rule, so a subfolder of a
+repository lands on the repository's store, and a write creates the store if it does not exist yet. Without `root`, the
+session's own store is the target. There is no explicit init (the first write creates the
 store), no migrate tool (status names a legacy `.pi/memory` store), and no global scope: Pi Pocket's built-in `memory`
 extension and `pocket.memory` own machine-wide lessons with the owner's approval.
 
