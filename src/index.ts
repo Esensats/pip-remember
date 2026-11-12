@@ -1,7 +1,10 @@
 /**
- * Project memory for sessions: 5 tools and the `project_memory` section, in the repository's working tree.
+ * Project memory for sessions: 8 tools and the `project_memory` section, in the repository's working tree.
  * The built-in `memory` extension and PiP stay on `pocket.memory`.
  */
+import { stat } from "node:fs/promises";
+import { homedir } from "node:os";
+import { join, resolve } from "node:path";
 import type { Context } from "@earendil-works/chord";
 import type {
     Extension,
@@ -10,8 +13,10 @@ import type {
     ToolExecutionResult,
     ToolRegistration,
 } from "@earendil-works/pi-durable";
-import { readCatalogue, type StorePaths } from "@seangle/remember-core";
-import { addNote, appendFact, forget, search, sectionText, status } from "./actions.ts";
+import { GenerationTask, hook } from "@earendil-works/pi-durable";
+import type { StorePaths } from "@seangle/remember-core";
+import { addNote, appendFact, forget, restore, revise, search, status, view } from "./actions.ts";
+import { SECTION_KEY, readView, reminderFor, renderSection } from "./snapshot.ts";
 import { storeFor, withStore } from "./store.ts";
 
 /** The extension API level this module needs: Pi Pocket 0.27.0 loads level 2. */
@@ -21,16 +26,25 @@ const NOTE_DESCRIPTION = `Keep a Markdown note in this repository's memory store
 
 const APPEND_DESCRIPTION = `Append 1 fact, 300 characters at most, to this repository's MEMORY.md, under .agents/memory in the working tree. It is kept at once, with no review. Do not store secrets.`;
 
-const SEARCH_DESCRIPTION = `Search this repository's memory: its facts and the bodies of its notes. Read-only.`;
+const SEARCH_DESCRIPTION = `Search this repository's memory: its facts and the bodies of its notes. Give root to search another workspace, such as one of the nested banks listed above. Read-only.`;
 
 const FORGET_DESCRIPTION = `Remove 1 entry or note from this repository's memory by its 8-character id. A recovery record is written. Do not use it for the global memory.`;
 
-const STATUS_DESCRIPTION = `Show this repository's memory store: the path, counts, the size of MEMORY.md, and the prompt cap. Read-only.`;
+const STATUS_DESCRIPTION = `Show this repository's memory store: the path, counts, the size of MEMORY.md, the prompt cap, and the child workspaces that keep a bank of their own. Give root to inspect another workspace. Read-only.`;
+
+const READ_DESCRIPTION = `Read this repository's memory. Give id for one memo together with its note body, path for one note file (for example notes/2026-11-01-run.md), query to filter facts and note titles, or nothing for the whole catalogue. Give root to read another workspace, such as one of the nested banks listed above. Read-only.`;
+
+const UPDATE_DESCRIPTION = `Replace the content of 1 memo, by its 8-character id. For a note, give the Markdown body without the frontmatter; the id, path, title, and creation date stay, and the last-modified date changes. For a fact, give the replacement line, 300 characters at most. Returns a recovery id.`;
+
+const RESTORE_DESCRIPTION = `Undo 1 forget or update with the recovery id that memory_forget or memory_update returned. It refuses to overwrite a later edit and keeps the recovery record when it cannot restore.`;
 
 type NoteArgs = { title: string; body: string };
 type AppendArgs = { text: string };
-type SearchArgs = { query: string };
+type SearchArgs = { query: string; root?: string };
 type ForgetArgs = { id: string };
+type ReadToolArgs = { id?: string; path?: string; query?: string; root?: string };
+type UpdateArgs = { id: string; content: string };
+type RestoreArgs = { recoveryId: string };
 
 /** A JSON schema for a tool's arguments, as `ToolRegistration` expects it. */
 function parameters(
@@ -51,15 +65,52 @@ function failure(error: unknown): ToolExecutionResult {
     return { output: [{ type: "text", text }], isError: true };
 }
 
-async function storeOf(api: ToolExecutionApi, context: Context): Promise<StorePaths> {
+/** `~` and `~/x`, as the shell writes them. */
+function expandHome(input: string): string {
+    if (input === "~") return homedir();
+    if (input.startsWith("~/")) return join(homedir(), input.slice(2));
+    return input;
+}
+
+/**
+ * The store of this session's repository, or of `root` when one is given.
+ *
+ * `root` is for reading another workspace, including a child workspace of this one: the same resolution a session
+ * started there would use, so a subfolder lands on its repository's store. Reads only; the write tools always use the
+ * session's own store.
+ */
+async function storeOf(api: ToolExecutionApi, context: Context, root?: string): Promise<StorePaths> {
     const cwd = (await api.agent(context)).cwd;
 
     if (cwd === undefined) {
         throw new Error("This session has no working folder, so its project memory cannot be found.");
     }
 
-    return storeFor(cwd);
+    if (root === undefined || root.trim() === "") {
+        return storeFor(cwd);
+    }
+
+    const target = resolve(cwd, expandHome(root.trim()));
+    let info;
+
+    try {
+        info = await stat(target);
+    } catch {
+        throw new Error(`Root not found: ${target}`);
+    }
+
+    if (!info.isDirectory()) {
+        throw new Error(`Root is not a directory: ${target}`);
+    }
+
+    return storeFor(target);
 }
+
+/** `root` for the read-only tools: another workspace's store, or this one. */
+const ROOT_PARAMETER = {
+    type: "string",
+    description: "Read another workspace instead: a directory, absolute, relative to this session, or ~/path. Its repository's store is used. Read-only.",
+} as const;
 
 const text = (value: string) => ({ output: [{ type: "text" as const, text: value }] });
 
@@ -118,15 +169,18 @@ const find: ToolRegistration = {
     name: "memory_search",
     description: SEARCH_DESCRIPTION,
     parameters: parameters(
-        { query: { type: "string", description: "Words to look for in facts and note bodies." } },
+        {
+            query: { type: "string", description: "Words to look for in facts and note bodies." },
+            root: ROOT_PARAMETER,
+        },
         ["query"],
     ),
     replay: "safe",
     execute: async (args, api, context) => {
-        const { query } = args as SearchArgs;
+        const { query, root } = args as SearchArgs;
 
         try {
-            return text(await search(await storeOf(api, context), query));
+            return text(await search(await storeOf(api, context, root), query));
         } catch (error) {
             return failure(error);
         }
@@ -155,11 +209,81 @@ const remove: ToolRegistration = {
 const show: ToolRegistration = {
     name: "memory_status",
     description: STATUS_DESCRIPTION,
-    parameters: parameters({}, []),
+    parameters: parameters({ root: ROOT_PARAMETER }, []),
     replay: "safe",
-    execute: async (_args, api, context) => {
+    execute: async (args, api, context) => {
         try {
-            return text(await status(await storeOf(api, context)));
+            return text(await status(await storeOf(api, context, (args as { root?: string }).root)));
+        } catch (error) {
+            return failure(error);
+        }
+    },
+};
+
+/**
+ * The section is rendered once per conversation and then held byte-identical, because the system prompt is the first
+ * bytes of every request: re-rendering after a write would throw away the provider's cached prefix. A later change is
+ * a `<system_reminder>` at the end of the request, appended by the `beforeRequest` hook below.
+ */
+const read: ToolRegistration = {
+    name: "memory_read",
+    description: READ_DESCRIPTION,
+    parameters: parameters(
+        {
+            id: { type: "string", description: "The 8-character id of an entry or a note; returns its note body too." },
+            path: { type: "string", description: "A note path inside the store, for example notes/2026-11-01-run.md." },
+            query: { type: "string", description: "Words to look for in facts and note titles." },
+            root: ROOT_PARAMETER,
+        },
+        [],
+    ),
+    replay: "safe",
+    execute: async (args, api, context) => {
+        try {
+            const { root, ...rest } = args as ReadToolArgs;
+
+            return text(await view(await storeOf(api, context, root), rest));
+        } catch (error) {
+            return failure(error);
+        }
+    },
+};
+
+const update: ToolRegistration = {
+    name: "memory_update",
+    description: UPDATE_DESCRIPTION,
+    parameters: parameters(
+        {
+            id: { type: "string", description: "The 8-character id of the entry or note to replace." },
+            content: { type: "string", description: "The replacement fact line, or the full Markdown body of a note without frontmatter." },
+        },
+        ["id", "content"],
+    ),
+    replay: "safe",
+    execute: async (args, api, context) => {
+        const { id, content } = args as UpdateArgs;
+
+        try {
+            return text(await revise(await storeOf(api, context), id, content));
+        } catch (error) {
+            return failure(error);
+        }
+    },
+};
+
+const undo: ToolRegistration = {
+    name: "memory_restore",
+    description: RESTORE_DESCRIPTION,
+    parameters: parameters(
+        { recoveryId: { type: "string", description: "The 8-character recovery id from memory_forget or memory_update." } },
+        ["recoveryId"],
+    ),
+    replay: "safe",
+    execute: async (args, api, context) => {
+        const { recoveryId } = args as RestoreArgs;
+
+        try {
+            return text(await restore(await storeOf(api, context), recoveryId));
         } catch (error) {
             return failure(error);
         }
@@ -167,7 +291,7 @@ const show: ToolRegistration = {
 };
 
 const projectMemory: PromptSection = {
-    key: "project_memory",
+    key: SECTION_KEY,
     render: async (input) => {
         const cwd = input.agent.cwd;
 
@@ -179,7 +303,8 @@ const projectMemory: PromptSection = {
 
         return withStore(store.dir, async () => {
             try {
-                return sectionText(await readCatalogue(store));
+                const view = await readView(store);
+                return renderSection(String(input.conversationId), store.dir, view, input.shown[SECTION_KEY]);
             } catch {
                 // A store that cannot be read leaves the section out; `memory_status` says why.
                 return undefined;
@@ -188,11 +313,30 @@ const projectMemory: PromptSection = {
     },
 };
 
+/** The change block of this request only: nothing is stored, so nothing is sent twice. */
+const rememberChanges = hook(GenerationTask, {
+    beforeRequest: async (request, api) => {
+        const reminder = reminderFor(String(api.conversationId));
+
+        if (reminder === "") {
+            return undefined;
+        }
+
+        return {
+            messages: [
+                ...request.messages,
+                { role: "user", content: reminder, timestamp: Date.now() },
+            ],
+        };
+    },
+});
+
 /** Build the extension. Pi Pocket calls this once for each load. */
 export default function create(): Extension {
     return {
         name: "pip-remember",
-        tools: [note, append, find, remove, show],
+        tools: [note, append, find, read, update, remove, undo, show],
         sections: [projectMemory],
+        hooks: [rememberChanges],
     };
 }

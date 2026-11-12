@@ -1,6 +1,6 @@
 /**
- * Types for `@seangle/remember-core` 0.1.1. The published package ships JavaScript only (`exports` has no `types`), so
- * this file declares the part `pip-remember` uses. Mirrors `packages/core/src/*.ts` of agents-remember 0.1.1.
+ * Types for `@seangle/remember-core` 0.2.0. The published package ships JavaScript only (`exports` has no `types`), so
+ * this file declares the part `pip-remember` uses. Mirrors `packages/core/src/*.ts` of agents-remember 0.2.0.
  */
 declare module "@seangle/remember-core" {
     export type Scope = "global" | "local";
@@ -84,6 +84,61 @@ declare module "@seangle/remember-core" {
 
     export function statMemory(store: StorePaths): Promise<MemoryStat>;
 
+    export type MemoLookup =
+        | {
+              status: "found";
+              store: StorePaths;
+              entry: MemoryEntry;
+              text: string;
+              start: number;
+              end: number;
+              noteRel?: string;
+              notePath?: string;
+              noteText?: string;
+          }
+        | { status: "error"; message: string };
+
+    export function readMemo(
+        stores: Record<Scope, StorePaths>,
+        input: string,
+        scopes?: Scope[],
+    ): Promise<MemoLookup>;
+
+    export type NoteResolution =
+        | { status: "found"; store: StorePaths; absPath: string; rel: string }
+        | { status: "error"; message: string };
+
+    export function resolveNotePath(
+        stores: Record<Scope, StorePaths>,
+        input: string,
+        scopes?: Scope[],
+    ): NoteResolution;
+
+    export type UpdateResult =
+        | { status: "updated"; entry: MemoryEntry; recoveryId: string }
+        | { status: "unchanged"; entry: MemoryEntry }
+        | { status: "error"; message: string };
+
+    export function updateMemo(
+        store: StorePaths,
+        id: string,
+        content: string,
+        queue?: MutationQueue,
+    ): Promise<UpdateResult>;
+
+    export type RestoreResult =
+        | { status: "restored"; scope: Scope; entries: MemoryEntry[] }
+        | { status: "error"; message: string };
+
+    export function restoreEntry(
+        stores: Record<Scope, StorePaths>,
+        recoveryId: string,
+        queue?: MutationQueue,
+        scopes?: Scope[],
+        validateStore?: (store: StorePaths) => string | null,
+        prepareStore?: (store: StorePaths) => Promise<void>,
+    ): Promise<RestoreResult | null>;
+
     export interface NoteResult {
         indexLine: string;
         notePath?: string;
@@ -118,6 +173,79 @@ declare module "@seangle/remember-core" {
     ): Promise<SearchHit[]>;
 
     export function middleTruncate(text: string, maxChars: number): string;
+
+    export function readCatalogueWithEntries(store: StorePaths): Promise<Catalogue>;
+
+    export interface Catalogue {
+        text: string;
+        facts: MemoryEntry[];
+        notes: NoteRecord[];
+    }
+
+    export interface NestedScanOptions {
+        dirName: string;
+        depth?: number;
+        maxDirectories?: number;
+        maxStores?: number;
+        budgetMs?: number;
+        maxMemoryBytes?: number;
+        cacheTtlMs?: number;
+        skip?: readonly string[];
+        signal?: AbortSignal;
+        now?: () => number;
+    }
+
+    export interface NestedStore {
+        root: string;
+        rel: string;
+        memoryFile: string;
+        facts: number;
+        notes: number;
+        bytes: number;
+    }
+
+    export interface NestedScan {
+        stores: NestedStore[];
+        visited: number;
+        truncated: boolean;
+        ms: number;
+    }
+
+    export function discoverNestedStores(root: string, options: NestedScanOptions): Promise<NestedScan>;
+    export function invalidateNestedScan(root?: string): void;
+    export function formatNestedStores(scan: NestedScan, options: { maxChars: number; maxStores?: number }): string;
+    export function describeCounts(facts: number, notes: number): string;
+
+    export interface StateNote {
+        id: string;
+        rel: string;
+        description: string;
+        created: string;
+        modified: string;
+    }
+
+    export interface SnapshotState {
+        facts: MemoryEntry[];
+        notes: StateNote[];
+        nested: { rel: string; facts: number; notes: number }[];
+    }
+
+    export function stateFromCatalogue(
+        catalogue: Catalogue,
+        nested?: NestedScan | NestedStore[],
+    ): SnapshotState;
+    export function captureState(store: StorePaths, nested?: NestedScan | NestedStore[]): Promise<SnapshotState>;
+
+    export class SnapshotLedger {
+        constructor(options?: { maxSessions?: number; maxChars?: number });
+        get(session: string): SnapshotState | null;
+        has(session: string): boolean;
+        text(session: string): string | null;
+        freeze(session: string, state: SnapshotState, text?: string, globalText?: string): SnapshotState;
+        forget(session: string): void;
+        delta(session: string, current: SnapshotState, options?: { globalText?: string }): string;
+        readonly size: number;
+    }
 
     export function ensureStoreVersion(
         store: StorePaths,

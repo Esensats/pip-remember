@@ -1,21 +1,28 @@
 /**
- * The 5 operations, apart from the tool definitions, so tests can call them with a store they made.
+ * The 8 operations, apart from the tool definitions, so tests can call them with a store they made.
  *
  * Every write runs under the store's lock. A read that can race with a write runs there too.
  */
+import { readFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import {
     appendEntry,
     entryId,
     forgetEntries,
     middleTruncate,
+    parseEntries,
     parseMemoId,
     readCatalogue,
+    readMemo,
+    resolveNotePath,
+    restoreEntry,
     searchStores,
     statMemory,
+    updateMemo,
     writeNote,
     type StorePaths,
 } from "@seangle/remember-core";
+import { emptyScan, readView } from "./snapshot.ts";
 import { detectMigrations } from "@seangle/remember-migrators";
 import { ensureStore, storeError, withStore } from "./store.ts";
 
@@ -27,8 +34,10 @@ export const INJECT_CAP = 1800;
 export const SEARCH_LIMIT = 10;
 /** Room for `...[truncated N chars]...` inside `INJECT_CAP`. */
 const MARKER_ROOM = 64;
+/** One `memory_read` result: 30,000 characters at most. */
+export const READ_CAP = 30_000;
 
-const HEADER =
+export const HEADER =
     "Project memory, kept from earlier sessions in this repository. Follow it unless someone here says otherwise:";
 
 /** 1 line, no hidden spacing, as `MEMORY.md` stores it. */
@@ -184,12 +193,12 @@ export async function forget(store: StorePaths, input: string): Promise<string> 
     });
 }
 
-/** The counts, the size of `MEMORY.md`, and the injection cap. Read-only. */
+/** The counts, the size of `MEMORY.md`, the bank list, and the injection cap. Read-only. */
 export async function status(store: StorePaths): Promise<string> {
     return withStore(store.dir, async () => {
         const stat = await statMemory(store);
-        const catalogue = (await readCatalogue(store)).trim();
-        const injected = cap(sectionText(catalogue) ?? "");
+        const view = await readView(store).catch(() => ({ text: "", state: { facts: [], notes: [], nested: [] }, nested: emptyScan() }));
+        const injected = cap(view.text);
         const legacy = await detectMigrations(legacySource(store), store.dir).catch(() => []);
 
         return [
@@ -201,6 +210,11 @@ export async function status(store: StorePaths): Promise<string> {
             `MEMORY.md: ${String(stat.bytes)} bytes`,
             `Injection cap: ${String(INJECT_CAP)} characters`,
             `Injected now: ${String(injected.length)} characters`,
+            `The section is frozen per conversation: later changes arrive as <system_reminder> blocks`,
+            ...(view.nested.stores.length === 0 ? [] : (
+                [`Nested banks: ${String(view.nested.stores.length)} (scanned ${String(view.nested.visited)} director(ies) in ${String(view.nested.ms)} ms)`]
+                    .concat(view.nested.stores.map((bank) => `  ${bank.rel} — ${String(bank.facts)} fact(s), ${String(bank.notes)} note(s)`))
+            )),
             ...(legacy[0] === undefined
                 ? []
                 : [`Legacy pi-remember store: ${legacy[0].source} (not imported)`]),
@@ -233,4 +247,135 @@ export function cap(text: string, max = INJECT_CAP): string {
     const cut = middleTruncate(text, Math.max(1, max - MARKER_ROOM));
 
     return cut.length <= max ? cut : cut.slice(0, max);
+}
+
+/** Cut a long body at the head and say so, so a huge note cannot flood the context. */
+function headCap(text: string, max = READ_CAP): string {
+    if (text.length <= max) {
+        return text;
+    }
+
+    return `${text.slice(0, max)}\n[truncated: showing ${String(max)} of ${String(text.length)} characters. Read it with an editor for the rest.]`;
+}
+
+export interface ReadArgs {
+    id?: string;
+    path?: string;
+    query?: string;
+}
+
+/**
+ * Read memory: one memo by ID (with its note body), one note by path, entries filtered by a query, or the whole
+ * catalogue. Read-only: a missing store reads as empty.
+ */
+export async function view(store: StorePaths, args: ReadArgs): Promise<string> {
+    const given = [args.id, args.path, args.query].filter((value) => value !== undefined && value !== "");
+
+    if ((args.id !== undefined && (args.path !== undefined || args.query !== undefined)) || given.length > 1) {
+        throw new Error("Give one of id, path, or query.");
+    }
+
+    return withStore(store.dir, async () => {
+        if (args.id !== undefined && args.id !== "") {
+            const memo = await readMemo({ global: store, local: store }, oneLine(args.id), ["local"]);
+
+            if (memo.status === "error") {
+                throw new Error(memo.message);
+            }
+
+            const head = `${memo.entry.meta ?? ""}\n${memo.entry.line}`;
+            const body = memo.noteText === undefined
+                ? ""
+                : `\n\n## Note: ${memo.noteRel ?? ""}\n\n${headCap(memo.noteText)}`;
+
+            return `${head}${body}`.trim();
+        }
+
+        if (args.path !== undefined && args.path !== "") {
+            const resolved = resolveNotePath({ global: store, local: store }, oneLine(args.path), ["local"]);
+
+            if (resolved.status === "error") {
+                throw new Error(resolved.message);
+            }
+
+            return `## Note: ${resolved.rel}\n\n${headCap(await readFile(resolved.absPath, "utf8"))}`;
+        }
+
+        const all = await readCatalogue(store);
+
+        if (args.query === undefined || args.query.trim() === "") {
+            return all.trim() === "" ? "This project's memory is empty." : cap(all);
+        }
+
+        const query = args.query.toLowerCase();
+        const filtered = parseEntries(all)
+            .filter((entry) => entry.line.toLowerCase().includes(query) || (entry.meta ?? "").toLowerCase().includes(query))
+            .map((entry) => `${entry.meta ? `${entry.meta}\n` : ""}${entry.line}`)
+            .join("\n");
+
+        return filtered.trim() === "" ? `No entry matches "${oneLine(args.query)}".` : cap(filtered);
+    });
+}
+
+/** Replace one memo's content in place: a fact line, or a note body without its frontmatter. */
+export async function revise(store: StorePaths, id: string, content: string): Promise<string> {
+    const memoId = parseMemoId(oneLine(id).replace(/^\[|\]$/g, ""));
+
+    if (memoId === null) {
+        throw new Error("Give the 8-character id of an entry or a note.");
+    }
+
+    if (content.trim() === "") {
+        throw new Error("Empty content: nothing updated.");
+    }
+
+    return withStore(store.dir, async () => {
+        await ensureStore(store);
+
+        try {
+            const result = await updateMemo(store, memoId, content);
+
+            if (result.status === "error") {
+                throw new Error(result.message);
+            }
+
+            return result.status === "unchanged"
+                ? `Memo ${memoId} already has that content; nothing written.`
+                : `Updated [${memoId}]. Recovery id: ${result.recoveryId}. Undo it with memory_restore({id: "${result.recoveryId}"}).`;
+        } catch (error) {
+            throw storeError(store, error);
+        }
+    });
+}
+
+/** Undo one forget or update, by the recovery id core wrote. Refuses to overwrite later edits. */
+export async function restore(store: StorePaths, recoveryId: string): Promise<string> {
+    const id = parseMemoId(oneLine(recoveryId).replace(/^\[|\]$/g, ""));
+
+    if (id === null) {
+        throw new Error("Give the 8-character recovery id from memory_forget or memory_update.");
+    }
+
+    return withStore(store.dir, async () => {
+        const result = await restoreEntry(
+            { global: store, local: store },
+            id,
+            undefined,
+            ["local"],
+            undefined,
+            async (target) => ensureStore(target),
+        );
+
+        if (result === null) {
+            return `No recovery record with id ${id} in this project's memory.`;
+        }
+
+        if (result.status === "error") {
+            throw new Error(result.message);
+        }
+
+        const lines = result.entries.map((entry) => `- ${entry.line}`).join("\n");
+
+        return `Restored ${String(result.entries.length)} item(s):\n${lines}`;
+    });
 }

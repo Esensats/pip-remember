@@ -12,10 +12,12 @@ dest="${PIP_REMEMBER_DEST:-/data/extensions}"
 
 cd "$here"
 
+# Until @seangle/remember-core 0.2.0 is on npm, package.json links the local checkout through `file:`. The version
+# floor below is what the code needs; raise it when the dependency moves back to a registry range.
 for package in remember-core remember-migrators; do
     version="$(node -p "require('$here/node_modules/@seangle/$package/package.json').version")"
-    if [ "$version" != "0.1.1" ]; then
-        echo "$package is $version, not 0.1.1: run npm ci" >&2
+    if [ "$(printf '%s\n0.2.0\n' "$version" | sort -V | head -1)" != "0.2.0" ]; then
+        echo "$package is $version, older than 0.2.0: run npm install" >&2
         exit 1
     fi
 done

@@ -2,8 +2,8 @@
 
 Status: Phase 1 design, then Phase 2 revised. Section 11 describes the shipped code. Sections 1-10 keep the phase 1
 plan, which section 11 replaces where the two differ.
-Target: Pi Pocket 0.27.0 (`POCKET_API` = 2, `/app/src/server/extension-web.ts:45`), `@seangle/remember-core` 0.1.1,
-`@seangle/remember-migrators` 0.1.1.
+Target: Pi Pocket 0.27.0 (`POCKET_API` = 2, `/app/src/server/extension-web.ts:45`), `@seangle/remember-core` 0.2.0,
+`@seangle/remember-migrators` 0.2.0.
 Repository: `Esensats/pip-remember`, `https://github.com/Esensats/pip-remember`.
 
 ## 1. Summary
@@ -260,7 +260,7 @@ uses this **read-only** for the migration (section 7.9); lessons are files.
 
 ## 5. The `remember-core` and `remember-migrators` API
 
-### 5.1 `@seangle/remember-core` 0.1.1
+### 5.1 `@seangle/remember-core` 0.2.0
 
 The package exports `store.ts`, `notes.ts`, `search.ts`, `inject.ts`, `workspace.ts`, and `migration.ts`
 (`/workspace/repos/agents-remember/packages/core/src/index.ts:9-14`).
@@ -326,7 +326,7 @@ adopted.
 `NoteResult` (`:569`), `NoteResolution` (`:626`), `MemoLookup` (`:652`), `UpdateResult` (`:696`),
 `SearchHit` (`search.ts:18`), `Snapshot` (`inject.ts:22`), `InjectOptions` (`inject.ts:1`).
 
-### 5.2 `@seangle/remember-migrators` 0.1.1
+### 5.2 `@seangle/remember-migrators` 0.2.0
 
 | Export | File:line |
 |---|---|
@@ -976,7 +976,7 @@ This section replaces the phase 1 plan in sections 7.1-7.9 where the two differ.
 - Source: `/workspace/repos/pip-remember/src/` (`index.ts`, `actions.ts`, `store.ts`).
 - Bundle: `esbuild` writes `dist/pip-remember.js`; `scripts/install.sh` copies it to `/data/extensions/pip-remember.ts`
   (54,695 bytes, mode 0644). It is 1 file. It **contains** `@seangle/remember-core` and
-  `@seangle/remember-migrators` `0.1.1`. Only Node's builtins stay external, and the build turns their imports into
+  `@seangle/remember-migrators` `0.2.0`. Only Node's builtins stay external, and the build turns their imports into
   `process.getBuiltinModule` calls, so the file has no `import` statement and needs no `node_modules`.
 - The leading `/** ... */` comment is the module's description in the Extensions panel and in the Share sheet. The
   gallery entry's `description` and `tags` are in `gallery/pip-remember.json`, under `entry`; `Share…` writes them to
@@ -1029,7 +1029,7 @@ limit, a fact forget with a recovery record, the 1800-character cap and the trun
 concurrent writes, a read-only store, `memory_status` without a store, the 5 tool names and the `project_memory`
 section, a legacy `.pi/memory` detection, the working-tree path, the 3 path cases (subfolder, worktree, no git),
 and that `git status --porcelain` lists `.agents/` as untracked, plus a smoke test that loads the built bundle
-with stub `host` and `web` objects and gets 5 tools and 1 section. All 18 pass.
+with stub `host` and `web` objects and gets 8 tools and 1 section.
 
 ### 11.7 Limits
 

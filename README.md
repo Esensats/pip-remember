@@ -1,7 +1,7 @@
 # pip-remember
 
 A Pi Pocket drop-in that gives a **session** a plain-file memory store for the repository it works in, built on
-[`@seangle/remember-core`](https://github.com/Esensats/agents-remember) 0.1.1.
+[`@seangle/remember-core`](https://github.com/Esensats/agents-remember) 0.2.0.
 
 - **Status:** Phase 2 (revised). Project scope only. No pending queue, no approval UI.
 - **Store:** `<root>/.agents/memory`, in the working tree; the root is the parent of a `.git` common dir. Outside git,
@@ -16,24 +16,55 @@ A Pi Pocket drop-in that gives a **session** a plain-file memory store for the r
 |---|---|---|
 | `memory_note` | `title`, `body` | Writes a note in `notes/`; returns its path and id |
 | `memory_append` | `text` | Appends 1 entry, 300 characters at most, to `MEMORY.md` |
-| `memory_search` | `query` | Searches facts and note bodies |
+| `memory_search` | `query`, `root` | Searches facts and note bodies; returns `[id] path: line` |
+| `memory_read` | `id` \| `path` \| `query` \| none, `root` | One memo with its note body, one note file, filtered entries, or the catalogue. 30,000 characters at most |
+| `memory_update` | `id`, `content` | Replaces 1 memo in place: the fact line, or a note body without frontmatter. ID, path, title, and creation date stay |
 | `memory_forget` | `id` | Removes 1 entry or note; core writes the recovery record |
-| `memory_status` | none | Shows the path, counts, size, and cap; names a legacy `.pi/memory` store |
+| `memory_restore` | `recoveryId` | Undoes one forget or update; refuses to overwrite a later edit |
+| `memory_status` | `root` | Shows the path, counts, size, cap, and the nested banks; names a legacy `.pi/memory` store |
 
-The prompt section `project_memory` holds `MEMORY.md` plus the note titles, capped at 1800 characters. The built-in
-`memory` section stays in place.
+The tools cover the store without leaving the agent: read a note body, revise it in place, and undo either change with
+the recovery id that `memory_forget` or `memory_update` returns.
+
+`memory_read`, `memory_search`, and `memory_status` also take `root`: a directory (absolute, relative to the session, or
+`~/path`) whose own store is read instead — how a session reaches one of the nested banks the section lists. Writes
+have no `root`, so a session never writes into another workspace's memory; `root` is resolved with that workspace's own
+repository rule, so a subfolder of a repository lands on the repository's store. There is no explicit init (the first write creates the
+store), no migrate tool (status names a legacy `.pi/memory` store), and no global scope: Pi Pocket's built-in `memory`
+extension and `pocket.memory` own machine-wide lessons with the owner's approval.
+
+The prompt section `project_memory` holds `MEMORY.md`, the note titles, and the child workspaces that keep a bank of
+their own (`repos/<name>/.agents/memory`), capped at 1800 characters. A child's facts are never merged into it;
+`memory_search` does not reach them either. The built-in `memory` section stays in place.
+
+## The section is frozen; changes arrive as a reminder
+
+The system prompt is the first bytes of every request, so re-rendering the section after a write would discard the
+provider's cached prefix for the whole conversation. So:
+
+- the section is rendered once per conversation and then held byte-identical;
+- a later change is one `<system_reminder>` block appended at the end of the next request by a `GenerationTask`
+  `beforeRequest` hook: added facts with their IDs, removed lines, new note descriptions, nested-bank counts. Nothing
+  is stored, so nothing is sent twice and a failed request changes nothing;
+- a resumed or restarted session keeps the bytes already in its transcript (read from the section the host shows);
+- more than 12 changes at once render as a single line asking the model to read the store instead.
+
+The nested walk is depth 2, 8 banks, 40 ms, and cached for 30 s per root by core; it never runs `git`, a subprocess, or
+a synchronous filesystem call.
 
 ## Build and test
 
 ```sh
-npm ci
+npm install
 npm run check
 bash scripts/install.sh
 ```
 
 `npm run check` runs the type check, builds the 1-file bundle, and runs the tests. `scripts/install.sh` copies only
 `/data/extensions/pip-remember.ts`; it creates no `node_modules`. The bundle contains `@seangle/remember-core` and
-`@seangle/remember-migrators` 0.1.1, and only Node's builtins are external.
+`@seangle/remember-migrators` 0.2.0, and only Node's builtins are external.
+
+`@seangle/remember-core` and `@seangle/remember-migrators` come from npm at `^0.2.0`; `npm install` is enough.
 
 The tests use temporary folders only. They do not touch a real store and need no network.
 

@@ -200,16 +200,64 @@ test("status reports a legacy pi-remember store without writing", async () => {
     }
 });
 
-test("the module registers 5 tools and the project_memory section", () => {
+test("the module registers 8 tools and the project_memory section", () => {
     const extension = create();
 
     assert.equal(extension.name, "pip-remember");
     assert.deepEqual(
         (extension.tools ?? []).map((tool) => tool.name),
-        ["memory_note", "memory_append", "memory_search", "memory_forget", "memory_status"],
+        [
+            "memory_note", "memory_append", "memory_search", "memory_read",
+            "memory_update", "memory_forget", "memory_restore", "memory_status",
+        ],
     );
     assert.deepEqual(
         (extension.sections ?? []).map((each) => each.key),
         ["project_memory"],
     );
+});
+
+test("root reaches a nested bank through the read tools, never through the write tools", async () => {
+    const parent = await mkdtemp(join(tmpdir(), "pip-remember-root-tool-"));
+    const child = join(parent, "repos", "child");
+
+    try {
+        await mkdir(join(child, ".agents", "memory", "notes"), { recursive: true });
+        await writeFile(join(child, ".agents", "memory", "remember.json"), '{\n  "version": 1\n}\n');
+        await writeFile(
+            join(child, ".agents", "memory", "MEMORY.md"),
+            "<!-- 2026-11-01T10:00:00Z [abcdabcd] -->\nThe child bank uses a fixed seed.\n",
+        );
+        await mkdir(join(parent, ".agents", "memory"), { recursive: true });
+        await writeFile(join(parent, ".agents", "memory", "remember.json"), '{\n  "version": 1\n}\n');
+        await writeFile(join(parent, ".agents", "memory", "MEMORY.md"), "The parent keeps its own facts.\n");
+
+        const extension = create();
+        const api = { agent: async () => ({ cwd: parent }) } as never;
+        const call = (name: string, args: Record<string, unknown>) =>
+            extension.tools!.find((tool) => tool.name === name)!.execute(args, api, {} as never);
+        const textOf = (result: { output?: readonly unknown[] }) =>
+            ((result.output ?? []) as { type: string; text?: string }[]).map((block) => block.text ?? "").join("\n");
+
+        assert.match(textOf(await call("memory_read", { id: "abcdabcd", root: "repos/child" })), /fixed seed/);
+        assert.match(textOf(await call("memory_search", { query: "fixed seed", root: "repos/child" })), /abcdabcd/);
+        assert.match(textOf(await call("memory_status", { root: "repos/child" })), /repos\/child\/\.agents\/memory/);
+
+        // Without root the parent store is read, and the child fact is not there.
+        const parentOnly = await call("memory_read", { id: "abcdabcd" });
+        assert.equal(parentOnly.isError, true);
+        assert.match(textOf(parentOnly), /Memo not found/);
+
+        // A write tool has no root: the session store is the only target.
+        const noteParameters = extension.tools!.find((tool) => tool.name === "memory_note")!.parameters as {
+            properties: Record<string, unknown>;
+        };
+        assert.deepEqual(Object.keys(noteParameters.properties).sort(), ["body", "title"]);
+
+        const missing = await call("memory_read", { root: "repos/nope" });
+        assert.equal(missing.isError, true);
+        assert.match(textOf(missing), /Root not found/);
+    } finally {
+        await rm(parent, { recursive: true, force: true });
+    }
 });

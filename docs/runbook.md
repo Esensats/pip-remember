@@ -1,6 +1,6 @@
 # Runbook: pip-remember
 
-`pip-remember` is a Pi Pocket drop-in. It gives a **session** 5 tools and 1 prompt section for the memory of the
+`pip-remember` is a Pi Pocket drop-in. It gives a **session** 8 tools and 1 prompt section for the memory of the
 repository it works in. It does **not** serve PiP: PiP selects exactly `PIP_EXTENSIONS` (`/app/src/server/pip.ts:62-72`),
 and a drop-in is not in that list. The built-in `memory` extension stays on, and PiP keeps using it and `pocket.memory`.
 
@@ -16,7 +16,9 @@ This runbook is for the owner. Do not run it during a code change.
 | Worktrees | all map the common dir to the main root, so they share 1 store |
 | Files | `MEMORY.md`, `notes/`, `recovery/`, `remember.json` |
 | Global store | **not used**; `~/.pi/agent/memory` stays with the built-in `memory` extension |
-| Prompt section | `project_memory`, capped at 1800 characters |
+| Tools | `memory_note`, `memory_append`, `memory_search`, `memory_read`, `memory_update`, `memory_forget`, `memory_restore`, `memory_status`; read, search, and status take `root` |
+| Prompt section | `project_memory`, capped at 1800 characters: frozen per conversation, later changes as `<system_reminder>` |
+| Nested banks | Child workspaces under `repos/<name>` with a bank of their own, listed by path and count only |
 | Waiting records | none; a write is kept at once |
 
 ## 2. Install
@@ -25,13 +27,13 @@ Prerequisites: the repo `/workspace/repos/pip-remember`, Node 22 or later, `git`
 
 ```sh
 cd /workspace/repos/pip-remember
-npm ci
+npm install
 bash scripts/install.sh
 ```
 
 `scripts/install.sh` does 2 things, and is idempotent:
 
-1. `node scripts/build.mjs` bundles `src/`, `@seangle/remember-core` `0.1.1`, and `@seangle/remember-migrators` `0.1.1`
+1. `node scripts/build.mjs` bundles `src/`, `@seangle/remember-core` `0.2.0`, and `@seangle/remember-migrators` `0.2.0`
    into `dist/pip-remember.js` with `esbuild`. Only Node's builtins stay external; the build turns their imports into
    `process.getBuiltinModule` calls.
 2. It copies that 1 file to `/data/extensions/pip-remember.ts` (mode 0644).
@@ -63,7 +65,9 @@ server's start (`/app/src/server/app.ts:891`).
    It returns the note path and an 8-character id.
 3. Call `memory_search` with `query: "project memory store"`. It returns the note path and the matching line.
 4. Call `memory_status`. It shows the store path, the entry and note counts, the size of `MEMORY.md`, and the cap of
-   1800 characters. It also names a legacy `.pi/memory` store if one exists; it does not import it.
+   1800 characters, and lists the nested banks with their counts. The section is frozen per conversation: a later write
+   appears as a `<system_reminder>` in the next request, not as a rewritten section. It also names a legacy `.pi/memory`
+   store if one exists; it does not import it.
 5. The next request's system prompt has the `project_memory` section. It is absent while the store is empty.
 6. Check the store: `<root>/.agents/memory`. `MEMORY.md`, `notes/`, and `remember.json` are there. `git status` shows
    `.agents/` as untracked.
