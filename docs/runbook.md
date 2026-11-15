@@ -35,7 +35,9 @@ bash scripts/install.sh
 
 1. `node scripts/build.mjs` bundles `src/`, `@seangle/remember-core` `0.3.0`, and `@seangle/remember-migrators` `0.3.0`
    into `dist/pip-remember.js` with `esbuild`. Only Node's builtins stay external; the build turns their imports into
-   `process.getBuiltinModule` calls.
+   `process.getBuiltinModule` calls. To install the published release instead of a local build, run
+   `bash scripts/install-from-npm.sh [version]`: it verifies the registry hash and writes
+   `/data/extensions/_pip-remember-npm.json` with the source record.
 2. It copies that 1 file to `/data/extensions/pip-remember.ts` (mode 0644).
 
 It creates no `node_modules`. It does not change `/data/config.json`, does not restart the server, and does not write the

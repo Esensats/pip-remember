@@ -7,8 +7,10 @@ A Pi Pocket drop-in that gives a **session** a plain-file memory store for the r
 - **Store:** `<root>/.agents/memory`, in the working tree; the root is the parent of a `.git` common dir. Outside git,
   `<cwd>/.agents/memory`.
 - **PiP:** not served. PiP keeps the built-in `memory` extension and `pocket.memory`.
-- **Published:** the source is published as `pip-remember` on npm for reading and diffing. The drop-in itself is
-  installed as one file by `scripts/install.sh`, not by `npm install`.
+- **Published:** `pip-remember` on npm. Pi Pocket loads a drop-in as one file, so the published
+  `dist/pip-remember.js` *is* the installed file: `scripts/install-from-npm.sh` fetches it, checks the hash npm
+  publishes for the tarball, and installs it only when the bytes differ. `scripts/install.sh` builds the same file from
+  this folder instead.
 - **Design:** [docs/design.md](docs/design.md)
 - **Runbook:** [docs/runbook.md](docs/runbook.md)
 
@@ -69,7 +71,13 @@ bash scripts/install.sh
 ```
 
 `npm run check` runs the type check, builds the 1-file bundle, and runs the tests. `scripts/install.sh` copies only
-`/data/extensions/pip-remember.ts`; it creates no `node_modules`. The bundle contains `@seangle/remember-core` and
+`/data/extensions/pip-remember.ts`; it creates no `node_modules`.
+
+`bash scripts/install-from-npm.sh [version]` installs the published release instead of a local build. It resolves the
+version from the registry, downloads the tarball, refuses it unless the sha512 matches `dist.integrity`, extracts the
+one file, and writes `/data/extensions/_pip-remember-npm.json` with the version, tarball, integrity and file hash. The
+installed file is left untouched when it already has the same bytes, so Pi Pocket does not load the module again for
+nothing. The bundle contains `@seangle/remember-core` and
 `@seangle/remember-migrators` 0.3.0, and only Node's builtins are external.
 
 `@seangle/remember-core` and `@seangle/remember-migrators` come from npm at `^0.3.0`; `npm install` is enough.
