@@ -33,7 +33,7 @@ bash scripts/install.sh
 
 `scripts/install.sh` does 2 things, and is idempotent:
 
-1. `node scripts/build.mjs` bundles `src/`, `@seangle/remember-core` `0.2.0`, and `@seangle/remember-migrators` `0.2.0`
+1. `node scripts/build.mjs` bundles `src/`, `@seangle/remember-core` `0.3.0`, and `@seangle/remember-migrators` `0.3.0`
    into `dist/pip-remember.js` with `esbuild`. Only Node's builtins stay external; the build turns their imports into
    `process.getBuiltinModule` calls.
 2. It copies that 1 file to `/data/extensions/pip-remember.ts` (mode 0644).

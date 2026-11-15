@@ -1,12 +1,14 @@
 # pip-remember
 
 A Pi Pocket drop-in that gives a **session** a plain-file memory store for the repository it works in, built on
-[`@seangle/remember-core`](https://github.com/Esensats/agents-remember) 0.2.0.
+[`@seangle/remember-core`](https://github.com/Esensats/agents-remember) 0.3.0.
 
 - **Status:** Phase 2 (revised). Project scope only. No pending queue, no approval UI.
 - **Store:** `<root>/.agents/memory`, in the working tree; the root is the parent of a `.git` common dir. Outside git,
   `<cwd>/.agents/memory`.
 - **PiP:** not served. PiP keeps the built-in `memory` extension and `pocket.memory`.
+- **Published:** the source is published as `pip-remember` on npm for reading and diffing. The drop-in itself is
+  installed as one file by `scripts/install.sh`, not by `npm install`.
 - **Design:** [docs/design.md](docs/design.md)
 - **Runbook:** [docs/runbook.md](docs/runbook.md)
 
@@ -38,6 +40,11 @@ The prompt section `project_memory` holds `MEMORY.md`, the note titles, and the 
 their own (`repos/<name>/.agents/memory`), capped at 1800 characters. A child's facts are never merged into it;
 `memory_search` does not reach them either. The built-in `memory` section stays in place.
 
+Two cues keep the store in use. In a repository with no facts and no notes, the section says so in one paragraph and
+names `memory_append` and `memory_note`; without it, a first fact is never written. When a tool touches a path inside a
+child bank, one `<system_reminder>` names that bank and the exact `memory_read({root: ...})` call, once per
+conversation, and the notice goes away after the session reads the bank.
+
 ## The section is frozen; changes arrive as a reminder
 
 The system prompt is the first bytes of every request, so re-rendering the section after a write would discard the
@@ -63,11 +70,16 @@ bash scripts/install.sh
 
 `npm run check` runs the type check, builds the 1-file bundle, and runs the tests. `scripts/install.sh` copies only
 `/data/extensions/pip-remember.ts`; it creates no `node_modules`. The bundle contains `@seangle/remember-core` and
-`@seangle/remember-migrators` 0.2.0, and only Node's builtins are external.
+`@seangle/remember-migrators` 0.3.0, and only Node's builtins are external.
 
-`@seangle/remember-core` and `@seangle/remember-migrators` come from npm at `^0.2.0`; `npm install` is enough.
+`@seangle/remember-core` and `@seangle/remember-migrators` come from npm at `^0.3.0`; `npm install` is enough.
 
 The tests use temporary folders only. They do not touch a real store and need no network.
+
+## License
+
+Apache-2.0. The bundle contains code from `@seangle/remember-core` and `@seangle/remember-migrators`, both Apache-2.0 and
+copyright the same author; both notices are in `LICENSE`.
 
 ## Gallery
 

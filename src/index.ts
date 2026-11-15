@@ -4,7 +4,7 @@
  */
 import { stat } from "node:fs/promises";
 import { homedir } from "node:os";
-import { join, resolve } from "node:path";
+import { dirname, join, resolve } from "node:path";
 import type { Context } from "@earendil-works/chord";
 import type {
     Extension,
@@ -13,30 +13,38 @@ import type {
     ToolExecutionResult,
     ToolRegistration,
 } from "@earendil-works/pi-durable";
-import { GenerationTask, hook } from "@earendil-works/pi-durable";
-import type { StorePaths } from "@seangle/remember-core";
+import { AgentDoc, GenerationTask, ToolTask, hook } from "@earendil-works/pi-durable";
+import { discoverNestedStores, type StorePaths } from "@seangle/remember-core";
 import { addNote, appendFact, forget, restore, revise, search, status, view } from "./actions.ts";
-import { SECTION_KEY, readView, reminderFor, renderSection } from "./snapshot.ts";
-import { storeFor, withStore } from "./store.ts";
+import {
+    SECTION_KEY,
+    forgetAnnounced,
+    nestedReminders,
+    noteTouched,
+    readView,
+    reminderFor,
+    renderSection,
+} from "./snapshot.ts";
+import { CONFIG_DIR, storeFor, withStore } from "./store.ts";
 
 /** The extension API level this module needs: Pi Pocket 0.27.0 loads level 2. */
 export const pocketApi = 2;
 
-const NOTE_DESCRIPTION = `Keep a Markdown note in this repository's memory store, under .agents/memory in the working tree. Use it for knowledge that will matter in later sessions here. Give root to keep it in another workspace's store instead, such as one of the nested banks listed above; that store is created if it does not exist yet. It is kept at once, with no review. Do not store secrets.`;
+const NOTE_DESCRIPTION = `Save knowledge that needs more than one line as a note in this repository's project memory. Only its title and path enter the prompt; the body is read on demand. Use it for a decision with its reason, a runbook, or a design note. Kept at once, with no review. Do not store secrets.`;
 
-const APPEND_DESCRIPTION = `Append 1 fact, 300 characters at most, to this repository's MEMORY.md, under .agents/memory in the working tree. Give root to append to another workspace's store instead, such as one of the nested banks listed above. It is kept at once, with no review. Do not store secrets.`;
+const APPEND_DESCRIPTION = `Save 1 durable fact, 300 characters at most, in this repository's project memory. Call it when you finish learning something reusable: a command that works, a convention, a decision with its reason, or a quirk that cost you a detour. Kept at once, with no review. Do not store session state or secrets.`;
 
-const SEARCH_DESCRIPTION = `Search this repository's memory: its facts and the bodies of its notes. Give root to search another workspace, such as one of the nested banks listed above. Read-only.`;
+const SEARCH_DESCRIPTION = `Search this repository's project memory: its facts and the full text of its notes. Run it before you derive the same knowledge again. Read-only.`;
 
-const FORGET_DESCRIPTION = `Remove 1 entry or note from this repository's memory by its 8-character id. Give root for another workspace's store. A recovery record is written. Do not use it for the global memory.`;
+const FORGET_DESCRIPTION = `Remove 1 entry or note by its 8-character id. A recovery record is written, so memory_restore can undo it.`;
 
-const STATUS_DESCRIPTION = `Show this repository's memory store: the path, counts, the size of MEMORY.md, the prompt cap, and the child workspaces that keep a bank of their own. Give root to inspect another workspace. Read-only.`;
+const STATUS_DESCRIPTION = `Show the project memory store: path, counts, size, cap, and the child workspaces that keep a bank of their own. Read-only.`;
 
-const READ_DESCRIPTION = `Read this repository's memory. Give id for one memo together with its note body, path for one note file (for example notes/2026-11-01-run.md), query to filter facts and note titles, or nothing for the whole catalogue. Give root to read another workspace, such as one of the nested banks listed above. Read-only.`;
+const READ_DESCRIPTION = `Read this repository's project memory: with id 1 memo and its note body, with path 1 note file (for example notes/2026-11-01-run.md), with query the matching facts and note titles, with nothing the whole catalogue. Read-only.`;
 
-const UPDATE_DESCRIPTION = `Replace the content of 1 memo, by its 8-character id. For a note, give the Markdown body without the frontmatter; the id, path, title, and creation date stay, and the last-modified date changes. For a fact, give the replacement line, 300 characters at most. Give root for another workspace's store. Returns a recovery id.`;
+const UPDATE_DESCRIPTION = `Replace the content of 1 memo by its 8-character id. For a note, give the Markdown body without the frontmatter; the id, path, title and creation date stay, and the last-modified date changes. For a fact, give the replacement line, 300 characters at most. Returns a recovery id.`;
 
-const RESTORE_DESCRIPTION = `Undo 1 forget or update with the recovery id that memory_forget or memory_update returned, and give the same root that change used. It refuses to overwrite a later edit and keeps the recovery record when it cannot restore.`;
+const RESTORE_DESCRIPTION = `Undo 1 forget or update with the recovery id that memory_forget or memory_update returned. It refuses to overwrite a later edit and keeps the recovery record when it cannot restore.`;
 
 type NoteArgs = { title: string; body: string; root?: string };
 type AppendArgs = { text: string; root?: string };
@@ -109,7 +117,7 @@ async function storeOf(api: ToolExecutionApi, context: Context, root?: string): 
 /** `root`: another workspace's store instead of this one. */
 const ROOT_PARAMETER = {
     type: "string",
-    description: "Use another workspace instead of this one: a directory, absolute, relative to this session, or ~/path. Its repository's store is used, the same store a session started there would read and write.",
+    description: "Another workspace instead of this one: absolute, relative to this session, or ~/. The store of its repository is used, and a write creates it. A nested bank path is valid.",
 } as const;
 
 const text = (value: string) => ({ output: [{ type: "text" as const, text: value }] });
@@ -327,7 +335,11 @@ const projectMemory: PromptSection = {
 /** The change block of this request only: nothing is stored, so nothing is sent twice. */
 const rememberChanges = hook(GenerationTask, {
     beforeRequest: async (request, api) => {
-        const reminder = reminderFor(String(api.conversationId));
+        const conversation = String(api.conversationId);
+        // Announcements ride with the change block: both belong at the end of the request, never in the section.
+        const reminder = [nestedReminders(conversation), reminderFor(conversation)]
+            .filter((part) => part !== "")
+            .join("\n\n");
 
         if (reminder === "") {
             return undefined;
@@ -342,12 +354,68 @@ const rememberChanges = hook(GenerationTask, {
     },
 });
 
+/** The repository root of each folder this process has seen, so a tool hook spawns no `git` twice. */
+const roots = new Map<string, string>();
+
+async function rootOf(cwd: string): Promise<string> {
+    const cached = roots.get(cwd);
+
+    if (cached !== undefined) {
+        return cached;
+    }
+
+    const root = dirname(dirname((await storeFor(cwd)).dir));
+    roots.set(cwd, root);
+
+    return root;
+}
+
+/** Argument fields that can name a file or a directory a tool is about to touch. */
+const PATH_FIELDS = ["path", "file_path", "filePath", "command", "pattern", "folder", "root"];
+
+/**
+ * Tell the model about the bank of a child repository it just started touching, once per conversation.
+ *
+ * A hook that throws blocks the tool call, so every step here is guarded: the notice is advice, never a gate.
+ */
+const announceNestedBanks = hook(ToolTask, {
+    beforeTool: async (call, api, context) => {
+        try {
+            const args = call.arguments as Record<string, unknown>;
+            const values = PATH_FIELDS.map((field) => args[field]).filter(
+                (value): value is string => typeof value === "string",
+            );
+
+            if (values.length === 0) {
+                return undefined;
+            }
+
+            const conversation = String(api.conversationId);
+            const cwd = (await api.snapshot(AgentDoc, api.conversationId, context))?.cwd ?? process.cwd();
+            const root = await rootOf(cwd);
+            const name = call.name;
+            const readRoot = name.startsWith("memory_") && typeof args.root === "string" ? args.root : "";
+
+            if (readRoot !== "") {
+                forgetAnnounced(conversation, readRoot.trim());
+            }
+
+            const scan = await discoverNestedStores(root, { dirName: CONFIG_DIR, depth: 2, budgetMs: 40 });
+            noteTouched(conversation, scan.stores, values.join("\n"));
+        } catch {
+            // Advisory only: never block a tool call on it.
+        }
+
+        return undefined;
+    },
+});
+
 /** Build the extension. Pi Pocket calls this once for each load. */
 export default function create(): Extension {
     return {
         name: "pip-remember",
         tools: [note, append, find, read, update, remove, undo, show],
         sections: [projectMemory],
-        hooks: [rememberChanges],
+        hooks: [rememberChanges, announceNestedBanks],
     };
 }

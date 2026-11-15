@@ -12,9 +12,11 @@ import {
     describeCounts,
     discoverNestedStores,
     formatNestedStores,
+    nestedBankReminder,
     readCatalogueWithEntries,
     stateFromCatalogue,
     type NestedScan,
+    type NestedStore,
     type SnapshotState,
     type StorePaths,
 } from "@seangle/remember-core";
@@ -30,6 +32,13 @@ export const DELTA_CAP = 900;
 const NESTED_DEPTH = 2;
 const NESTED_BUDGET_MS = 40;
 
+/**
+ * Shown while the repository has no facts and no notes. Without it, a fresh repository says nothing about memory at
+ * all: the only sign are the tool descriptions, and a first fact is exactly what such a session should write.
+ */
+export const EMPTY_SECTION =
+    "This repository has no project memory yet. Save what you learn here with memory_append, or a longer piece of knowledge with memory_note. Child repositories below keep their own banks.";
+
 /** Everything one render needs, read once. */
 export interface SnapshotView {
     /** The section text this store would render right now, cap applied. */
@@ -43,6 +52,8 @@ const ledger = new SnapshotLedger({ maxChars: DELTA_CAP, maxSessions: 64 });
 const frozen = new Map<string, { text: string; root: string }>();
 /** The change block the next request of a conversation must carry. */
 const pending = new Map<string, string>();
+/** Banks announced per conversation, so the same bank is never announced twice. */
+const announced = new Map<string, Map<string, string>>();
 
 const emptyScan = (): NestedScan => ({ stores: [], visited: 0, truncated: false, ms: 0 });
 
@@ -111,8 +122,12 @@ export function renderSection(
             return inherited;
         }
         if (view.text === "") {
+            // Freeze the cue like any other section: the first fact then arrives as a reminder instead of moving the
+            // head after the conversation has already started.
+            frozen.set(conversationId, { text: EMPTY_SECTION, root });
+            ledger.freeze(conversationId, view.state);
             pending.delete(conversationId);
-            return undefined;
+            return EMPTY_SECTION;
         }
         frozen.set(conversationId, { text: view.text, root });
         ledger.freeze(conversationId, view.state);
@@ -131,10 +146,46 @@ export function reminderFor(conversationId: string): string {
     return pending.get(conversationId) ?? "";
 }
 
+/**
+ * Announce the bank of a child repository the session just started touching, once per conversation.
+ *
+ * The section lists nested banks with their counts, and a model does not read a bank it was never told it is inside. The
+ * notice names the exact call; it is cheap, and it disappears from the request once the session has read that bank.
+ */
+export function noteTouched(conversationId: string, banks: readonly NestedStore[], blob: string): void {
+    if (banks.length === 0) return;
+    const seen = announced.get(conversationId) ?? new Map<string, string>();
+
+    for (const bank of banks) {
+        if (seen.has(bank.rel) || seen.size >= 3) continue;
+        if (!blob.includes(bank.root) && !blob.includes(`${bank.rel}/`)) continue;
+        seen.set(bank.rel, nestedBankReminder(bank.rel, describeCounts(bank.facts, bank.notes)));
+    }
+
+    if (seen.size > 0) announced.set(conversationId, seen);
+}
+
+/** A bank the session has read no longer needs its notice. */
+export function forgetAnnounced(conversationId: string, root: string): void {
+    const seen = announced.get(conversationId);
+    if (seen === undefined) return;
+    for (const rel of [...seen.keys()]) {
+        if (root.endsWith(rel)) seen.delete(rel);
+    }
+    if (seen.size === 0) announced.delete(conversationId);
+}
+
+/** The announcements of this conversation, oldest first, as one block. */
+export function nestedReminders(conversationId: string): string {
+    const seen = announced.get(conversationId);
+    return seen === undefined ? "" : [...seen.values()].join("\n\n");
+}
+
 /** Drop a conversation's state, for a removed or finished session. */
 export function forgetConversation(conversationId: string): void {
     frozen.delete(conversationId);
     pending.delete(conversationId);
+    announced.delete(conversationId);
     ledger.forget(conversationId);
 }
 

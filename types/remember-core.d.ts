@@ -215,6 +215,7 @@ declare module "@seangle/remember-core" {
     export function invalidateNestedScan(root?: string): void;
     export function formatNestedStores(scan: NestedScan, options: { maxChars: number; maxStores?: number }): string;
     export function describeCounts(facts: number, notes: number): string;
+    export function nestedBankReminder(rel: string, counts: string): string;
 
     export interface StateNote {
         id: string;

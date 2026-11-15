@@ -9,7 +9,11 @@ import { test } from "node:test";
 import { formatNestedStores, invalidateNestedScan } from "@seangle/remember-core";
 import { INJECT_CAP, appendFact, addNote } from "../src/actions.ts";
 import {
+    EMPTY_SECTION,
     NESTED_CAP,
+    forgetAnnounced,
+    nestedReminders,
+    noteTouched,
     composeSection,
     forgetConversation,
     readView,
@@ -137,14 +141,22 @@ test("a new child bank is reported as a change, not as a rewritten section", asy
     }
 });
 
-test("an empty store renders no section at all", async () => {
+test("an empty store renders a cue that names the write tools", async () => {
     const { folder, store } = await tempStore();
 
     try {
         const view = await readView(store);
         assert.equal(view.text, "");
-        assert.equal(renderSection("conversation-5", store.dir, view, undefined), undefined);
-        assert.equal(reminderFor("conversation-5"), "");
+        const section = renderSection("conversation-5", store.dir, view, undefined);
+        assert.equal(section, EMPTY_SECTION);
+        assert.match(section, /memory_append/);
+        assert.equal(reminderFor("conversation-5"), "", "the cue is the baseline, not a change");
+
+        // The first fact arrives as a reminder: the cue stays byte-identical.
+        await appendFact(store, "The release train leaves on Thursday.");
+        const later = await readView(store);
+        assert.equal(renderSection("conversation-5", store.dir, later, undefined), EMPTY_SECTION);
+        assert.match(reminderFor("conversation-5"), /release train leaves on Thursday/);
     } finally {
         await rm(folder, { recursive: true, force: true });
     }
@@ -171,4 +183,30 @@ test("the nested block fits its own budget and the section keeps its cap", () =>
     const big = composeSection("x".repeat(5000), nestedText);
     assert.ok(big.length <= INJECT_CAP, `${big.length} chars`);
     assert.match(big, /## Nested workspace memory/);
+});
+
+test("a touched child bank is announced once, and the notice goes away when it is read", () => {
+    const banks = [{
+        root: "/w/repos/petri",
+        rel: "repos/petri",
+        memoryFile: "/w/repos/petri/.agents/memory/MEMORY.md",
+        facts: 1,
+        notes: 0,
+        bytes: 60,
+    }];
+
+    noteTouched("conversation-6", banks, "/elsewhere/src/index.ts");
+    assert.equal(nestedReminders("conversation-6"), "", "an unrelated path says nothing");
+
+    noteTouched("conversation-6", banks, "/w/repos/petri/src/index.ts");
+    const notice = nestedReminders("conversation-6");
+    assert.match(notice, /repos\/petri is a nested workspace/);
+    assert.match(notice, /1 fact, 0 notes/);
+    assert.match(notice, /memory_read\(\{root: "repos\/petri"\}\)/);
+
+    noteTouched("conversation-6", banks, "/w/repos/petri/README.md");
+    assert.equal(nestedReminders("conversation-6"), notice, "announced once per conversation");
+
+    forgetAnnounced("conversation-6", "repos/petri");
+    assert.equal(nestedReminders("conversation-6"), "");
 });
