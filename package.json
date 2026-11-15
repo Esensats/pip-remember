@@ -1,8 +1,12 @@
 {
     "name": "pip-remember",
-    "version": "0.5.0",
+    "version": "0.5.1",
     "private": false,
     "type": "module",
+    "main": "./dist/pip-remember.js",
+    "exports": {
+        ".": "./dist/pip-remember.js"
+    },
     "description": "Pi Pocket drop-in: a project memory store for sessions, built on @seangle/remember-core",
     "license": "Apache-2.0",
     "repository": {
