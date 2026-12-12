@@ -8,6 +8,8 @@ declare module "@seangle/remember-core" {
 
     export function parseMemoId(input: string): MemoId | null;
     export function entryId(entry: MemoryEntry): MemoId | null;
+    export function isPinned(entry: MemoryEntry): boolean;
+    export function withPin(meta: string | undefined, on: boolean): string | undefined;
     export function noteReference(entry: MemoryEntry): string | null;
 
     export interface StorePaths {

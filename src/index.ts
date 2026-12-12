@@ -1,5 +1,5 @@
 /**
- * Project memory for sessions: 8 tools and the `project_memory` section, in the repository's working tree.
+ * Project memory for sessions: 9 tools and the `project_memory` section, in the repository's working tree.
  * The built-in `memory` extension and PiP stay on `pocket.memory`.
  */
 import { stat } from "node:fs/promises";
@@ -15,7 +15,7 @@ import type {
 } from "@earendil-works/pi-durable";
 import { AgentDoc, GenerationTask, ToolTask, hook } from "@earendil-works/pi-durable";
 import { discoverNestedStores, type StorePaths } from "@seangle/remember-core";
-import { addNote, appendFact, forget, restore, revise, search, status, view } from "./actions.ts";
+import { addNote, appendFact, forget, pinFact, restore, revise, search, status, view } from "./actions.ts";
 import {
     SECTION_KEY,
     forgetAnnounced,
@@ -38,7 +38,9 @@ const SEARCH_DESCRIPTION = `Search this repository's project memory: its facts a
 
 const FORGET_DESCRIPTION = `Remove 1 entry or note by its 8-character id. A recovery record is written, so memory_restore can undo it.`;
 
-const STATUS_DESCRIPTION = `Show the project memory store: path, counts, size, the budget and current use of each section, and the child workspaces that keep a bank of their own. Read-only.`;
+const PIN_DESCRIPTION = `Pin or unpin 1 fact by its 8-character id. A pinned fact comes first in the project memory section, so a tight budget cannot drop it; unpin the fact again to release it. The pin is one token in the fact's comment: its timestamp, id and text stay. Repeating the call changes nothing.`;
+
+const STATUS_DESCRIPTION = `Show the project memory store: path, counts, size, the budget and current use of each section, the pinned facts, and the child workspaces that keep a bank of their own. Read-only.`;
 
 const READ_DESCRIPTION = `Read this repository's project memory: with id 1 memo and its note body, with path 1 note file (for example notes/2026-11-01-run.md), with query the matching facts and note titles, with nothing the whole catalogue. Read-only.`;
 
@@ -48,6 +50,7 @@ const RESTORE_DESCRIPTION = `Undo 1 forget or update with the recovery id that m
 
 type NoteArgs = { title: string; body: string; root?: string };
 type AppendArgs = { text: string; root?: string };
+type PinArgs = { id: string; on?: boolean; root?: string };
 type SearchArgs = { query: string; root?: string };
 type ForgetArgs = { id: string; root?: string };
 type ReadToolArgs = { id?: string; path?: string; query?: string; root?: string };
@@ -215,6 +218,29 @@ const remove: ToolRegistration = {
 
         try {
             return text(await forget(await storeOf(api, context, root), id));
+        } catch (error) {
+            return failure(error);
+        }
+    },
+};
+
+const pin: ToolRegistration = {
+    name: "memory_pin",
+    description: PIN_DESCRIPTION,
+    parameters: parameters(
+        {
+            id: { type: "string", description: "The 8-character id of the fact to pin or unpin." },
+            on: { type: "boolean", description: "true pins the fact (the default); false unpins it." },
+            root: ROOT_PARAMETER,
+        },
+        ["id"],
+    ),
+    replay: "safe",
+    execute: async (args, api, context) => {
+        const { id, on, root } = args as PinArgs;
+
+        try {
+            return text(await pinFact(await storeOf(api, context, root), id, on ?? true));
         } catch (error) {
             return failure(error);
         }
@@ -414,7 +440,7 @@ const announceNestedBanks = hook(ToolTask, {
 export default function create(): Extension {
     return {
         name: "pip-remember",
-        tools: [note, append, find, read, update, remove, undo, show],
+        tools: [note, append, pin, find, read, update, remove, undo, show],
         sections: [projectMemory],
         hooks: [rememberChanges, announceNestedBanks],
     };

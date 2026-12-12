@@ -1,6 +1,6 @@
 # Runbook: pip-remember
 
-`pip-remember` is a Pi Pocket drop-in. It gives a **session** 8 tools and 1 prompt section for the memory of the
+`pip-remember` is a Pi Pocket drop-in. It gives a **session** 9 tools and 1 prompt section for the memory of the
 repository it works in. It does **not** serve PiP: PiP selects exactly `PIP_EXTENSIONS` (`/app/src/server/pip.ts:62-72`),
 and a drop-in is not in that list. The built-in `memory` extension stays on, and PiP keeps using it and `pocket.memory`.
 

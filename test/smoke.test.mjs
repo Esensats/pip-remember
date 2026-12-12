@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import create, { pocketApi } from "../dist/pip-remember.js";
 
-test("the built bundle returns 8 tools and 1 section", () => {
+test("the built bundle returns 9 tools and 1 section", () => {
     const host = {};
     const web = {};
     const extension = create(host, web);
@@ -14,6 +14,7 @@ test("the built bundle returns 8 tools and 1 section", () => {
     assert.deepEqual(tools, [
         "memory_note",
         "memory_append",
+        "memory_pin",
         "memory_search",
         "memory_read",
         "memory_update",
