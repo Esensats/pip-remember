@@ -1,42 +1,47 @@
 {
-    "name": "pip-remember",
-    "version": "0.5.1",
-    "private": false,
-    "type": "module",
-    "main": "./dist/pip-remember.js",
-    "exports": {
-        ".": "./dist/pip-remember.js"
-    },
-    "description": "Pi Pocket drop-in: a project memory store for sessions, built on @seangle/remember-core",
-    "license": "Apache-2.0",
-    "repository": {
-        "type": "git",
-        "url": "git+https://github.com/Esensats/pip-remember.git"
-    },
-    "publishConfig": {
-        "access": "public",
-        "registry": "https://registry.npmjs.org/"
-    },
-    "files": [
-        "dist",
-        "README.md",
-        "LICENSE"
-    ],
-    "keywords": ["pi-pocket", "drop-in", "memory", "persistent-memory"],
-    "scripts": {
-        "build": "node scripts/build.mjs",
-        "prepublishOnly": "npm run build",
-        "test": "node --test test/*.test.ts test/*.test.mjs",
-        "typecheck": "tsc --noEmit",
-        "check": "npm run typecheck && npm run build && npm test"
-    },
-    "devDependencies": {
-        "@seangle/remember-core": "^0.3.0",
-        "@seangle/remember-migrators": "^0.2.1",
-        "@types/node": "^24.0.0",
-        "esbuild": "^0.28.0",
-        "typescript": "^5.7.0",
-        "@earendil-works/pi-ai": "1.4.0",
-        "@earendil-works/pi-durable": "1.4.0"
-    }
+  "name": "pip-remember",
+  "version": "0.5.2",
+  "private": false,
+  "type": "module",
+  "main": "./dist/pip-remember.js",
+  "exports": {
+    ".": "./dist/pip-remember.js"
+  },
+  "description": "Pi Pocket drop-in: a project memory store for sessions, built on @seangle/remember-core",
+  "license": "Apache-2.0",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/Esensats/pip-remember.git"
+  },
+  "publishConfig": {
+    "access": "public",
+    "registry": "https://registry.npmjs.org/"
+  },
+  "files": [
+    "dist",
+    "README.md",
+    "LICENSE"
+  ],
+  "keywords": [
+    "pi-pocket",
+    "drop-in",
+    "memory",
+    "persistent-memory"
+  ],
+  "scripts": {
+    "build": "node scripts/build.mjs",
+    "prepublishOnly": "npm run build",
+    "test": "node --test test/*.test.ts test/*.test.mjs",
+    "typecheck": "tsc --noEmit",
+    "check": "npm run typecheck && npm run build && npm test"
+  },
+  "devDependencies": {
+    "@seangle/remember-core": "^0.3.0",
+    "@seangle/remember-migrators": "^0.2.1",
+    "@types/node": "^24.0.0",
+    "esbuild": "^0.28.0",
+    "typescript": "^5.7.0",
+    "@earendil-works/pi-ai": "1.4.0",
+    "@earendil-works/pi-durable": "1.4.0"
+  }
 }
