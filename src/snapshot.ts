@@ -13,19 +13,30 @@ import {
     discoverNestedStores,
     formatNestedStores,
     nestedBankReminder,
+    noteReference,
     readCatalogueWithEntries,
     stateFromCatalogue,
+    type Catalogue,
+    type MemoryEntry,
     type NestedScan,
     type NestedStore,
+    type NoteRecord,
     type SnapshotState,
     type StorePaths,
 } from "@seangle/remember-core";
-import { HEADER, INJECT_CAP, cap } from "./actions.ts";
+import { HEADER } from "./actions.ts";
 
 /** The prompt section this module writes. */
 export const SECTION_KEY = "project_memory";
-/** Room for the nested-bank block, inside the section's own cap. */
-export const NESTED_CAP = 500;
+/** Facts section: characters and whole entries it may show. */
+export const FACTS_CAP = 1200;
+export const FACTS_MAX = 8;
+/** Note-title section: characters and whole titles it may show. */
+export const NOTES_CAP = 400;
+export const NOTES_MAX = 8;
+/** Nested-bank section: characters and whole banks it may show. */
+export const NESTED_CAP = 400;
+export const NESTED_MAX = 6;
 /** One change block: 900 characters at most. */
 export const DELTA_CAP = 900;
 /** Directory levels below the repository root, and the walk's time budget. */
@@ -39,10 +50,33 @@ const NESTED_BUDGET_MS = 40;
 export const EMPTY_SECTION =
     "This repository has no project memory yet. Save what you learn here with memory_append, or a longer piece of knowledge with memory_note. Child repositories below keep their own banks.";
 
+/** What one section used: the characters its body took, and the items it showed of the items it had. */
+export interface SectionUse {
+    chars: number;
+    shown: number;
+    total: number;
+}
+
+/** The per-section budgets, each with its current use. */
+export interface SectionUsage {
+    facts: SectionUse;
+    notes: SectionUse;
+    nested: SectionUse;
+}
+
+/** The budgets of an empty store, for a read that could not happen. */
+export const EMPTY_USAGE: SectionUsage = {
+    facts: { chars: 0, shown: 0, total: 0 },
+    notes: { chars: 0, shown: 0, total: 0 },
+    nested: { chars: 0, shown: 0, total: 0 },
+};
+
 /** Everything one render needs, read once. */
 export interface SnapshotView {
-    /** The section text this store would render right now, cap applied. */
+    /** The section text this store would render right now, every budget applied. */
     text: string;
+    /** The characters and the items each section used. */
+    usage: SectionUsage;
     state: SnapshotState;
     nested: NestedScan;
 }
@@ -68,20 +102,109 @@ export async function readView(store: StorePaths): Promise<SnapshotView> {
             budgetMs: NESTED_BUDGET_MS,
         }).catch(emptyScan),
     ]);
+    const section = composeSection(catalogue, nested);
     return {
-        text: composeSection(catalogue.text, formatNestedStores(nested, { maxChars: NESTED_CAP })),
+        text: section.text,
+        usage: section.usage,
         state: stateFromCatalogue(catalogue, nested),
         nested,
     };
 }
 
-/** The header, the catalogue, then the nested block; one cap covers all of it. */
-export function composeSection(catalogue: string, nestedText: string): string {
-    const body = catalogue.trim();
-    if (body === "") return nestedText === "" ? "" : cap(nestedText);
-    const room = nestedText === "" ? INJECT_CAP : Math.max(1, INJECT_CAP - nestedText.length - 2);
-    const main = cap(`${HEADER}\n\n${body}`, room);
-    return nestedText === "" ? main : cap(`${main}\n\n${nestedText}`);
+/**
+ * The section: a fixed header, then the facts, the note titles, and the child banks, each with its own budget.
+ *
+ * The header is outside every budget, so a full store can never push the trust framing out. A section over its budget
+ * drops whole entries and ends with one line naming how many it left out: no entry is ever cut in half.
+ */
+export function composeSection(catalogue: Catalogue, nested: NestedScan): { text: string; usage: SectionUsage } {
+    const facts = selectFacts(catalogue);
+    const notes = selectNotes(catalogue);
+    const nestedText = formatNestedStores(nearestFirst(nested), { maxChars: NESTED_CAP, maxStores: NESTED_MAX });
+    const usage: SectionUsage = {
+        facts: { chars: facts.chars, shown: facts.shown, total: facts.total },
+        notes: { chars: notes.chars, shown: notes.shown, total: notes.total },
+        nested: { chars: nestedText.length, shown: nestedShown(nestedText), total: nested.stores.length },
+    };
+    const parts = [
+        facts.text === "" ? "" : `## Facts\n\n${facts.text}`,
+        notes.text === "" ? "" : `## Note titles\n\n${notes.text}`,
+        nestedText,
+    ].filter((part) => part !== "");
+
+    return { text: parts.length === 0 ? "" : [HEADER, ...parts].join("\n\n"), usage };
+}
+
+/** A section body from whole blocks, then one line that says how many blocks did not fit. */
+function fitBlocks(
+    blocks: readonly string[],
+    max: number,
+    maxCount: number,
+    tail: (omitted: number) => string,
+    separator = "\n\n",
+): { text: string; chars: number; shown: number; total: number } {
+    const render = (kept: number): string => {
+        const omitted = blocks.length - kept;
+        return [blocks.slice(0, kept).join(separator), omitted > 0 ? tail(omitted) : ""]
+            .filter((part) => part !== "")
+            .join(separator);
+    };
+    let shown = 0;
+
+    for (let candidate = 1; candidate <= Math.min(blocks.length, maxCount); candidate++) {
+        if (render(candidate).length <= max) shown = candidate;
+        else break;
+    }
+
+    if (shown === 0 && blocks.length > 0) {
+        const only = tail(blocks.length);
+        const fits = only.length <= max;
+        return { text: fits ? only : "", chars: fits ? only.length : 0, shown: 0, total: blocks.length };
+    }
+
+    const text = render(shown);
+    return { text, chars: text.length, shown, total: blocks.length };
+}
+
+/** The facts, newest first: `MEMORY.md` is append-only, so the last entry is the newest. */
+function selectFacts(catalogue: Catalogue): { text: string; chars: number; shown: number; total: number } {
+    // A note's title has its own section; a `#note` line in MEMORY.md is not a second fact.
+    const refs = new Set(catalogue.notes.map((note) => note.rel));
+    const own = catalogue.facts.filter((entry: MemoryEntry) => {
+        const ref = noteReference(entry);
+        return ref === null || !refs.has(ref);
+    });
+    const blocks = [...own].reverse().map((entry) => `${entry.meta ? `${entry.meta}\n` : ""}${entry.line}`);
+
+    return fitBlocks(blocks, FACTS_CAP, FACTS_MAX, (omitted) =>
+        `[${String(omitted)} older fact${omitted === 1 ? "" : "s"} not shown: memory_read({query})]`);
+}
+
+/** The note titles, newest first. The body stays on disk: only its title, path and id are here. */
+function selectNotes(catalogue: Catalogue): { text: string; chars: number; shown: number; total: number } {
+    // Notes written in the same minute share a timestamp; the path breaks the tie, so the order is stable.
+    const newest = [...catalogue.notes].sort((a: NoteRecord, b: NoteRecord) =>
+        b.metadata.modified.localeCompare(a.metadata.modified) ||
+        b.metadata.created.localeCompare(a.metadata.created) ||
+        b.rel.localeCompare(a.rel));
+    const blocks = newest.map((note: NoteRecord) => `- [${note.metadata.id}] [[${note.rel}]] ${note.metadata.description}`);
+
+    return fitBlocks(blocks, NOTES_CAP, NOTES_MAX, (omitted) =>
+        `[${String(omitted)} older note${omitted === 1 ? "" : "s"} not shown: memory_read({query})]`, "\n");
+}
+
+/** The shallowest banks first: a child of this repository is nearer than a grandchild. */
+function nearestFirst(scan: NestedScan): NestedScan {
+    const depth = (rel: string): number => rel.split("/").length;
+    const stores = [...scan.stores].sort((a: NestedStore, b: NestedStore) =>
+        depth(a.rel) - depth(b.rel) || a.rel.localeCompare(b.rel));
+
+    return { ...scan, stores };
+}
+
+/** Banks core's formatter listed, which it only shows as `- <rel> — <counts>` lines. */
+function nestedShown(text: string): number {
+    return text.split("\n").filter((line) => line.startsWith("- ") && !line.startsWith("- +")).length;
 }
 
 /** Strip the section's own tags from a value the host shows, so bytes can be compared. */

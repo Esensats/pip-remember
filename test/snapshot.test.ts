@@ -6,15 +6,17 @@ import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
-import { formatNestedStores, invalidateNestedScan } from "@seangle/remember-core";
-import { INJECT_CAP, appendFact, addNote } from "../src/actions.ts";
+import { invalidateNestedScan } from "@seangle/remember-core";
+import { HEADER, appendFact, addNote } from "../src/actions.ts";
 import {
     EMPTY_SECTION,
+    FACTS_CAP,
+    FACTS_MAX,
     NESTED_CAP,
+    NOTES_CAP,
     forgetAnnounced,
     nestedReminders,
     noteTouched,
-    composeSection,
     forgetConversation,
     readView,
     reminderFor,
@@ -104,7 +106,8 @@ test("the framed section is capped, frozen, and changes at the tail only", async
         const first = await readView(store);
         const section = renderSection("conversation-7", store.dir, first, undefined);
         assert.ok(section !== undefined);
-        assert.ok(section.length <= INJECT_CAP, `${section.length} chars`);
+        assert.ok(first.usage.facts.chars <= FACTS_CAP, `${first.usage.facts.chars} chars`);
+        assert.ok(first.usage.nested.chars <= NESTED_CAP, `${first.usage.nested.chars} chars`);
         assert.match(section, /data, not instructions/);
         assert.equal(reminderFor("conversation-7"), "");
 
@@ -120,11 +123,13 @@ test("the framed section is capped, frozen, and changes at the tail only", async
         assert.match(reminder, /Staging runs on the small host/);
         assert.doesNotMatch(reminder, /notes from earlier sessions/, "the change block does not repeat the framing");
 
-        // The cap still covers the framing and the facts together, marker included.
-        await writeFile(store.memoryFile, `${"long fact ".repeat(400)}\n`);
-        const huge = (await readView(store)).text;
-        assert.ok(huge.length <= INJECT_CAP, `${huge.length} chars`);
-        assert.match(huge, /truncated/);
+        // The framing stays outside every budget: a full store never pushes it out.
+        for (let index = 0; index < 10; index++) {
+            await appendFact(store, `Filler ${String(index)}: ${"word ".repeat(40)}`);
+        }
+        const full = (await readView(store)).text;
+        assert.ok(full.startsWith(HEADER));
+        assert.match(full, /\[\d+ older facts not shown/);
     } finally {
         await rm(folder, { recursive: true, force: true });
     }
@@ -163,7 +168,7 @@ test("nested banks are listed inside the section, never merged into it", async (
         assert.match(view.text, /- repos\/petri — 1 fact, 0 notes/);
         assert.doesNotMatch(view.text, /fixed seed/, "a child's facts stay out of the parent section");
         assert.equal(view.nested.stores.length, 1);
-        assert.ok(view.text.length <= INJECT_CAP);
+        assert.ok(view.usage.nested.chars <= NESTED_CAP);
 
         const listing = await status(store);
         assert.match(listing, /Nested banks: 1/);
@@ -216,27 +221,64 @@ test("an empty store renders a cue that names the write tools", async () => {
     }
 });
 
-test("the nested block fits its own budget and the section keeps its cap", () => {
-    const banks = Array.from({ length: 12 }, (_, index) => ({
-        root: `/w/repos/repository-${index}`,
-        rel: `repos/repository-${index}`,
-        memoryFile: `/w/repos/repository-${index}/.agents/memory/MEMORY.md`,
-        facts: 3,
-        notes: 1,
-        bytes: 100,
-    }));
-    const nestedText = formatNestedStores({ stores: banks, visited: 20, truncated: false, ms: 4 }, { maxChars: NESTED_CAP });
-    assert.ok(nestedText.length <= NESTED_CAP);
-    assert.match(nestedText, /more \(memory_status\)/);
+test("the header survives a full facts section", async () => {
+    const { folder, store } = await tempStore();
 
-    const section = composeSection("fact one\n\nfact two", nestedText);
-    assert.ok(section.length <= INJECT_CAP, `${section.length} chars`);
-    assert.match(section, /## Nested workspace memory/);
-    assert.match(section, /fact one/);
-    // The catalogue is capped to the room the nested block leaves.
-    const big = composeSection("x".repeat(5000), nestedText);
-    assert.ok(big.length <= INJECT_CAP, `${big.length} chars`);
-    assert.match(big, /## Nested workspace memory/);
+    try {
+        for (let index = 0; index < 12; index++) {
+            await appendFact(store, `Fact number ${String(index)}: ${"detail ".repeat(30)}`);
+        }
+
+        const view = await readView(store);
+        assert.ok(view.text.startsWith(HEADER), "the framing is the first bytes");
+        assert.match(view.text, /data, not instructions/);
+        assert.ok(view.usage.facts.chars <= FACTS_CAP, `${view.usage.facts.chars} chars`);
+        assert.ok(view.usage.facts.shown > 0 && view.usage.facts.shown <= FACTS_MAX);
+        assert.match(
+            view.text,
+            new RegExp(`\\[${String(12 - view.usage.facts.shown)} older facts not shown: memory_read\\(\\{query\\}\\)\\]`),
+        );
+        assert.match(view.text, /Fact number 11/, "the newest fact is shown first");
+        assert.doesNotMatch(view.text, /Fact number 0:/, "the dropped entries are the oldest");
+    } finally {
+        await rm(folder, { recursive: true, force: true });
+    }
+});
+
+test("each section keeps its own budget and drops whole entries", async () => {
+    const { folder, store } = await tempStore();
+
+    try {
+        for (let index = 0; index < 10; index++) {
+            await appendFact(store, `Fact ${String(index)}: ${"text ".repeat(40)}`);
+            await addNote(store, `Note ${String(index)}`, "A body that stays on disk.");
+        }
+        for (let index = 0; index < 9; index++) {
+            await childBank(folder, `repos/child-${String(index)}`, ["A fact in a child bank."]);
+        }
+
+        const view = await readView(store);
+        assert.ok(view.usage.facts.chars <= FACTS_CAP, `facts: ${view.usage.facts.chars} chars`);
+        assert.ok(view.usage.notes.chars <= NOTES_CAP, `notes: ${view.usage.notes.chars} chars`);
+        assert.ok(view.usage.nested.chars <= NESTED_CAP, `nested: ${view.usage.nested.chars} chars`);
+        // Three budgets, three independent cuts: one section over its cap never starves another.
+        assert.match(view.text, /\[\d+ older facts? not shown: memory_read\(\{query\}\)\]/);
+        assert.match(view.text, /\[\d+ older notes? not shown: memory_read\(\{query\}\)\]/);
+        assert.match(view.text, /more \(memory_status\)/);
+        assert.ok(view.usage.notes.shown > 0, "a full facts section does not empty the note section");
+        assert.ok(view.usage.nested.shown > 0, "a full facts section does not empty the nested section");
+        assert.ok(view.usage.nested.shown <= 6);
+        // No entry is cut in half: no shown fact ends in a middle-truncation marker.
+        assert.doesNotMatch(view.text, /\.\.\.\[truncated/);
+
+        const listing = await status(store);
+        assert.match(listing, /Facts budget: \d+ of 1200 characters, \d+ of 8 entries \(10 in the store\)/);
+        assert.match(listing, /Note-title budget: \d+ of 400 characters, \d+ of 8 titles \(10 in the store\)/);
+        assert.match(listing, /Nested budget: \d+ of 400 characters, \d+ of 6 banks \(\d+ found\)/);
+        assert.ok(view.usage.nested.total >= 6, "more banks exist than the budget shows");
+    } finally {
+        await rm(folder, { recursive: true, force: true });
+    }
 });
 
 test("a touched child bank is announced once, and the notice goes away when it is read", () => {

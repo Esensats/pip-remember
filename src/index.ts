@@ -38,7 +38,7 @@ const SEARCH_DESCRIPTION = `Search this repository's project memory: its facts a
 
 const FORGET_DESCRIPTION = `Remove 1 entry or note by its 8-character id. A recovery record is written, so memory_restore can undo it.`;
 
-const STATUS_DESCRIPTION = `Show the project memory store: path, counts, size, cap, and the child workspaces that keep a bank of their own. Read-only.`;
+const STATUS_DESCRIPTION = `Show the project memory store: path, counts, size, the budget and current use of each section, and the child workspaces that keep a bank of their own. Read-only.`;
 
 const READ_DESCRIPTION = `Read this repository's project memory: with id 1 memo and its note body, with path 1 note file (for example notes/2026-11-01-run.md), with query the matching facts and note titles, with nothing the whole catalogue. Read-only.`;
 

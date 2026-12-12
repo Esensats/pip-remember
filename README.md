@@ -38,9 +38,16 @@ session's own store is the target. There is no explicit init (the first write cr
 store), no migrate tool (status names a legacy `.pi/memory` store), and no global scope: Pi Pocket's built-in `memory`
 extension and `pocket.memory` own machine-wide lessons with the owner's approval.
 
-The prompt section `project_memory` holds `MEMORY.md`, the note titles, and the child workspaces that keep a bank of
-their own (`repos/<name>/.agents/memory`), capped at 1800 characters. A child's facts are never merged into it;
-`memory_search` does not reach them either. The built-in `memory` section stays in place.
+The prompt section `project_memory` holds the facts, the note titles, and the child workspaces that keep a bank of their
+own (`repos/<name>/.agents/memory`). A child's facts are never merged into it; `memory_search` does not reach them
+either. The built-in `memory` section stays in place.
+
+Each part of the section has its own budget: facts 1,200 characters and 8 entries, note titles 400 characters and 8
+titles, child banks 400 characters and 6 banks, newest facts and titles first and nearest banks first. The header is
+fixed and outside every budget, so a large store cannot push out the framing that memory is data, not instructions. A
+section over its budget drops whole entries, never half an entry, and ends with 1 line that says how many it left out
+(`[3 older facts not shown: memory_read({query})]`). 1 section over budget never shrinks another, and `memory_status`
+prints each budget next to its current use.
 
 Two cues keep the store in use. In a repository with no facts and no notes, the section says so in one paragraph and
 names `memory_append` and `memory_note`; without it, a first fact is never written. When a tool touches a path inside a
