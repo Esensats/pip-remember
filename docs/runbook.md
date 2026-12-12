@@ -17,7 +17,7 @@ This runbook is for the owner. Do not run it during a code change.
 | Files | `MEMORY.md`, `notes/`, `recovery/`, `remember.json` |
 | Global store | **not used**; `~/.pi/agent/memory` stays with the built-in `memory` extension |
 | Tools | `memory_note`, `memory_append`, `memory_search`, `memory_read`, `memory_update`, `memory_forget`, `memory_restore`, `memory_status`; every tool takes `root` |
-| Prompt section | `project_memory`, capped at 1800 characters: frozen per conversation, later changes as `<system_reminder>` |
+| Prompt section | `project_memory`, 1 budget per section (facts 1,200, note titles 400, nested 400): frozen per conversation, later changes as `<system_reminder>` |
 | Nested banks | Child workspaces under `repos/<name>` with a bank of their own, listed by path and count only |
 | Waiting records | none; a write is kept at once |
 
@@ -66,10 +66,10 @@ server's start (`/app/src/server/app.ts:891`).
 2. Call `memory_note` with `title: "Runbook check"` and `body: "The project memory store works."`
    It returns the note path and an 8-character id.
 3. Call `memory_search` with `query: "project memory store"`. It returns the note path and the matching line.
-4. Call `memory_status`. It shows the store path, the entry and note counts, the size of `MEMORY.md`, and the cap of
-   1800 characters, and lists the nested banks with their counts. The section is frozen per conversation: a later write
-   appears as a `<system_reminder>` in the next request, not as a rewritten section. It also names a legacy `.pi/memory`
-   store if one exists; it does not import it.
+4. Call `memory_status`. It shows the store path, the entry and note counts, the size of `MEMORY.md`, and the budget and
+   current use of each section (facts, note titles, nested), and lists the nested banks with their counts. The section
+   is frozen per conversation: a later write appears as a `<system_reminder>` in the next request, not as a rewritten
+   section. It also names a legacy `.pi/memory` store if one exists; it does not import it.
 5. The next request's system prompt has the `project_memory` section. It is absent while the store is empty.
 6. Check the store: `<root>/.agents/memory`. `MEMORY.md`, `notes/`, and `remember.json` are there. `git status` shows
    `.agents/` as untracked.

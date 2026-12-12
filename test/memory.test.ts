@@ -10,12 +10,12 @@ import {
     addNote,
     appendFact,
     cap,
+    CATALOGUE_CAP,
     forget,
     MAX_ENTRY,
     search,
-    sectionText,
     status,
-    INJECT_CAP,
+    view,
 } from "../src/actions.ts";
 import create from "../src/index.ts";
 import { storeFor } from "../src/store.ts";
@@ -109,26 +109,24 @@ test("forgetting a fact removes the entry and writes a recovery record", async (
     }
 });
 
-test("the section is capped at 1800 characters and marks the cut", async () => {
+test("cap keeps a short text and cuts a long one, the marker inside the cap", async () => {
     assert.equal(cap("short"), "short");
 
-    const long = sectionText("word ".repeat(2000));
-    assert.ok(long !== undefined);
-    assert.ok(long.length <= INJECT_CAP);
+    const long = cap("word ".repeat(2000));
+    assert.ok(long.length <= CATALOGUE_CAP);
     assert.match(long, /\.\.\.\[truncated \d+ chars\]\.\.\./);
 });
 
-test("a long MEMORY.md is capped in the section", async () => {
+test("a whole-catalogue read is capped and marks the cut", async () => {
     const { folder, store } = await tempStore();
 
     try {
         await appendFact(store, "first fact");
         await writeFile(store.memoryFile, `${await readMemoryText(store)}${"f".repeat(5000)}\n`);
 
-        const section = sectionText(await readCatalogue(store));
-        assert.ok(section !== undefined);
-        assert.ok(section.length <= INJECT_CAP);
-        assert.match(section, /truncated/);
+        const all = await view(store, {});
+        assert.ok(all.length <= CATALOGUE_CAP, `${all.length} chars`);
+        assert.match(all, /truncated/);
     } finally {
         await rm(folder, { recursive: true, force: true });
     }
@@ -170,13 +168,16 @@ test("a read-only store gives a clear error", async (t) => {
     }
 });
 
-test("status reports the counts and the cap without writing", async () => {
+test("status reports the counts and each budget without writing", async () => {
     const { folder, store } = await tempStore();
 
     try {
         const before = await status(store);
         assert.match(before, /Exists: false/);
-        assert.match(before, /Injection cap: 1800/);
+        assert.match(before, /Facts budget: 0 of 1200 characters, 0 of 8 entries/);
+        assert.match(before, /Note-title budget: 0 of 400 characters, 0 of 8 titles/);
+        assert.match(before, /Nested budget: 0 of 400 characters, 0 of 6 banks/);
+        assert.match(before, /Injected now: 0 characters/);
         assert.equal(existsSync(store.memoryFile), false);
     } finally {
         await rm(folder, { recursive: true, force: true });

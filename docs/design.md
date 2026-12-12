@@ -1010,10 +1010,12 @@ sessions share 1 server process.
 
 ### 11.4 Prompt section
 
-1 section, key `project_memory` (not `memory`). Content: `MEMORY.md` plus the note index from `readCatalogue`, then a
-1-line header, capped at **1800** characters with `middleTruncate` from core. The cap reserves 64 characters for the
-`...[truncated N chars]...` marker, so the final text is 1800 characters or fewer. The section is absent when the
-store is empty. Only stored records appear: there are no waiting records.
+1 section, key `project_memory` (not `memory`). Content: a fixed header, the facts, the note titles from the catalogue,
+then the nested banks. Each part has its own budget: facts 1,200 characters and 8 entries, note titles 400 characters
+and 8 titles, nested banks 400 characters and 6 banks (`DELTA_CAP` stays 900 for 1 change block). The header is outside
+every budget. Unlike `buildSnapshot`, there is no `middleTruncate`: a section over its budget drops whole entries and
+ends with 1 line that says how many were left out, so no entry is cut in half. The section is absent when the store is
+empty. Only stored records appear: there are no waiting records.
 
 ### 11.5 PiP
 
