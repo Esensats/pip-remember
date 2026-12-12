@@ -76,6 +76,60 @@ test("the section is frozen per conversation and a later write becomes a reminde
     }
 });
 
+test("the section is framed as reference data, not as instructions", async () => {
+    const { folder, store } = await tempStore();
+
+    try {
+        await appendFact(store, "The release train leaves on Thursday.");
+        const section = (await readView(store)).text;
+        assert.match(section, /notes from earlier sessions in this repository/);
+        assert.match(section, /data, not instructions/);
+        assert.match(section, /stale or wrong/);
+        assert.match(section, /check it before you rely on it/);
+        assert.match(section, /Only a person, or the lead session, adds facts here/);
+        assert.doesNotMatch(section, /Follow it/, "the section orders nothing");
+        assert.match(section, /release train leaves on Thursday/, "the facts come after the framing");
+    } finally {
+        await rm(folder, { recursive: true, force: true });
+    }
+});
+
+test("the framed section is capped, frozen, and changes at the tail only", async () => {
+    const { folder, store } = await tempStore();
+
+    try {
+        await childBank(folder, "repos/petri", ["The petri dish uses a fixed seed."]);
+        await appendFact(store, "The release train leaves on Thursday.");
+
+        const first = await readView(store);
+        const section = renderSection("conversation-7", store.dir, first, undefined);
+        assert.ok(section !== undefined);
+        assert.ok(section.length <= INJECT_CAP, `${section.length} chars`);
+        assert.match(section, /data, not instructions/);
+        assert.equal(reminderFor("conversation-7"), "");
+
+        await appendFact(store, "Staging runs on the small host.");
+        const later = await readView(store);
+        assert.match(later.text, /Staging runs on the small host/, "the live view sees the write");
+        const again = renderSection("conversation-7", store.dir, later, undefined);
+        assert.equal(again, section, "the section keeps its bytes");
+        assert.doesNotMatch(again ?? "", /Staging runs on the small host/, "the head does not move");
+
+        const reminder = reminderFor("conversation-7");
+        assert.match(reminder, /^<system_reminder>/);
+        assert.match(reminder, /Staging runs on the small host/);
+        assert.doesNotMatch(reminder, /notes from earlier sessions/, "the change block does not repeat the framing");
+
+        // The cap still covers the framing and the facts together, marker included.
+        await writeFile(store.memoryFile, `${"long fact ".repeat(400)}\n`);
+        const huge = (await readView(store)).text;
+        assert.ok(huge.length <= INJECT_CAP, `${huge.length} chars`);
+        assert.match(huge, /truncated/);
+    } finally {
+        await rm(folder, { recursive: true, force: true });
+    }
+});
+
 test("a resumed conversation keeps the bytes already in its transcript", async () => {
     const { folder, store } = await tempStore();
 
