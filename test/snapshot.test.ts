@@ -7,7 +7,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
 import { invalidateNestedScan } from "@seangle/remember-core";
-import { HEADER, appendFact, addNote } from "../src/actions.ts";
+import { HEADER, appendFact, addNote, pinFact } from "../src/actions.ts";
 import {
     EMPTY_SECTION,
     FACTS_CAP,
@@ -276,6 +276,67 @@ test("each section keeps its own budget and drops whole entries", async () => {
         assert.match(listing, /Note-title budget: \d+ of 400 characters, \d+ of 8 titles \(10 in the store\)/);
         assert.match(listing, /Nested budget: \d+ of 400 characters, \d+ of 6 banks \(\d+ found\)/);
         assert.ok(view.usage.nested.total >= 6, "more banks exist than the budget shows");
+    } finally {
+        await rm(folder, { recursive: true, force: true });
+    }
+});
+
+test("a pinned fact comes first, and the other facts follow newest first", async () => {
+    const { folder, store } = await tempStore();
+
+    try {
+        const oldest = await appendFact(store, "The build uses npm workspaces.");
+        await appendFact(store, "The tests run with node --test.");
+        await appendFact(store, "Staging runs on the small host.");
+        await pinFact(store, oldest.id);
+
+        const view = await readView(store);
+        const facts = view.text.slice(view.text.indexOf("## Facts"));
+
+        assert.ok(facts.indexOf("The build uses npm workspaces") > 0, facts);
+        assert.ok(
+            facts.indexOf("The build uses npm workspaces") < facts.indexOf("Staging runs on the small host"),
+            "the pinned fact comes before the newest fact",
+        );
+        assert.ok(
+            facts.indexOf("Staging runs on the small host") < facts.indexOf("The tests run with node --test"),
+            "the other facts stay newest first",
+        );
+
+        // The pin token is in the fact's own comment, so the section says why it is first.
+        assert.match(facts, new RegExp(`\\[${oldest.id}\\] pin -->`));
+    } finally {
+        await rm(folder, { recursive: true, force: true });
+    }
+});
+
+test("pinned facts keep their slot, and an overflow names both kinds", async () => {
+    const { folder, store } = await tempStore();
+
+    try {
+        const pinned: string[] = [];
+
+        for (let index = 0; index < 10; index++) {
+            const saved = await appendFact(store, `Pinned ${String(index)}: ${"word ".repeat(40)}`);
+            pinned.push(saved.id);
+        }
+        for (let index = 0; index < 4; index++) {
+            await appendFact(store, `Loose ${String(index)}: ${"detail ".repeat(40)}`);
+        }
+        for (const id of pinned) await pinFact(store, id);
+
+        const view = await readView(store);
+        assert.ok(view.usage.facts.chars <= FACTS_CAP, `${view.usage.facts.chars} chars`);
+        assert.ok(view.usage.facts.shown <= FACTS_MAX);
+        assert.doesNotMatch(view.text, /Loose \d/, "no unpinned fact takes a pinned fact's slot");
+
+        const omitted = /\[(\d+) pinned and (\d+) other facts not shown: memory_read\(\{query\}\)\]/.exec(view.text);
+        assert.ok(omitted, view.text);
+        assert.equal(Number(omitted[1]), 10 - view.usage.facts.shown, "every pinned fact that did not fit is named");
+        assert.equal(Number(omitted[2]), 4, "the other facts are named separately");
+
+        // `memory_status` makes an over-pinned bank visible.
+        assert.match(await status(store), /14 in the store\), 10 pinned/);
     } finally {
         await rm(folder, { recursive: true, force: true });
     }

@@ -20,6 +20,7 @@ A Pi Pocket drop-in that gives a **session** a plain-file memory store for the r
 |---|---|---|
 | `memory_note` | `title`, `body`, `root` | Writes a note in `notes/`; returns its path and id |
 | `memory_append` | `text`, `root` | Appends 1 entry, 300 characters at most, to `MEMORY.md` |
+| `memory_pin` | `id`, `on`, `root` | Pins a fact (`on: true`, the default) or unpins it (`on: false`); a pinned fact comes first in the section. Idempotent |
 | `memory_search` | `query`, `root` | Searches facts and note bodies; returns `[id] path: line` |
 | `memory_read` | `id` \| `path` \| `query` \| none, `root` | One memo with its note body, one note file, filtered entries, or the catalogue. 30,000 characters at most |
 | `memory_update` | `id`, `content`, `root` | Replaces 1 memo in place: the fact line, or a note body without frontmatter. ID, path, title, and creation date stay |
@@ -29,6 +30,12 @@ A Pi Pocket drop-in that gives a **session** a plain-file memory store for the r
 
 The tools cover the store without leaving the agent: read a note body, revise it in place, and undo either change with
 the recovery id that `memory_forget` or `memory_update` returns.
+
+A `pin` token in a fact's metadata comment marks it as pinned, for example `<!-- 2026-12-11T19:32Z [037433a2] pin -->`.
+`memory_pin` adds or removes that one token and changes no other byte: the timestamp, the id and the text stay. A pinned
+fact is not kept longer, it is shown first in the section, so a tight budget cannot drop it. `memory_pin` with `on:
+false` releases it, and repeating either call writes nothing. `memory_status` counts the pinned facts on its facts line,
+so an over-pinned bank is visible.
 
 Every tool takes `root`: a directory (absolute, relative to the session, or `~/path`) whose own store is used instead —
 how a session reaches one of the nested banks the section lists, and how a session that spans two repositories keeps
@@ -43,11 +50,13 @@ own (`repos/<name>/.agents/memory`). A child's facts are never merged into it; `
 either. The built-in `memory` section stays in place.
 
 Each part of the section has its own budget: facts 1,200 characters and 8 entries, note titles 400 characters and 8
-titles, child banks 400 characters and 6 banks, newest facts and titles first and nearest banks first. The header is
-fixed and outside every budget, so a large store cannot push out the framing that memory is data, not instructions. A
-section over its budget drops whole entries, never half an entry, and ends with 1 line that says how many it left out
-(`[3 older facts not shown: memory_read({query})]`). 1 section over budget never shrinks another, and `memory_status`
-prints each budget next to its current use.
+titles, child banks 400 characters and 6 banks, pinned facts first in file order, then the newest facts and titles first
+and nearest banks first. The header is fixed and outside every budget, so a large store cannot push out the framing
+that memory is data, not instructions. A section over its budget drops whole entries, never half an entry, and ends
+with 1 line that says how many it left out (`[3 older facts not shown: memory_read({query})]`). Pinned facts keep their
+slot when the budget is tight; if even they do not fit, the line names both kinds (`[2 pinned and 5 other facts not
+shown: memory_read({query})]`). 1 section over budget never shrinks another, and `memory_status` prints each budget
+next to its current use.
 
 Two cues keep the store in use. In a repository with no facts and no notes, the section says so in one paragraph and
 names `memory_append` and `memory_note`; without it, a first fact is never written. When a tool touches a path inside a

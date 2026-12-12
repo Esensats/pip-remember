@@ -13,6 +13,7 @@ import {
     CATALOGUE_CAP,
     forget,
     MAX_ENTRY,
+    pinFact,
     search,
     status,
     view,
@@ -109,6 +110,93 @@ test("forgetting a fact removes the entry and writes a recovery record", async (
     }
 });
 
+test("a pin and then an unpin keep the comment's timestamp, id and text", async () => {
+    const { folder, store } = await tempStore();
+
+    try {
+        const saved = await appendFact(store, "The build uses npm workspaces.");
+        const before = await readMemoryText(store);
+        const stamp = /<!-- (\S+) \[/.exec(before)?.[1];
+
+        assert.ok(stamp, `no timestamp in ${before}`);
+        assert.match(await pinFact(store, saved.id), /Pinned/);
+
+        const pinned = await readMemoryText(store);
+        assert.match(pinned, new RegExp(`<!-- ${stamp} \\[${saved.id}\\] pin -->`));
+        assert.equal(pinned.replace(" pin", ""), before, "the pin token is the only change");
+        assert.equal((await statMemory(store)).entries, 1, "no fact was added or lost");
+
+        assert.match(await pinFact(store, saved.id, false), /Unpinned/);
+        assert.equal(await readMemoryText(store), before, "an unpin restores the exact bytes");
+    } finally {
+        await rm(folder, { recursive: true, force: true });
+    }
+});
+
+test("pinning twice, and unpinning twice, writes nothing the second time", async () => {
+    const { folder, store } = await tempStore();
+
+    try {
+        const saved = await appendFact(store, "The release train leaves on Thursday.");
+        await pinFact(store, saved.id);
+        const pinned = await readMemoryText(store);
+
+        assert.match(await pinFact(store, saved.id), /already pinned/);
+        assert.equal(await readMemoryText(store), pinned, "the second pin writes nothing");
+
+        await pinFact(store, saved.id, false);
+        const plain = await readMemoryText(store);
+
+        assert.match(await pinFact(store, saved.id, false), /not pinned/);
+        assert.equal(await readMemoryText(store), plain, "the second unpin writes nothing");
+    } finally {
+        await rm(folder, { recursive: true, force: true });
+    }
+});
+
+test("pin refuses a note id, an unknown id, and a malformed id", async () => {
+    const { folder, store } = await tempStore();
+
+    try {
+        const note = await addNote(store, "Playbook", "Steps that live in a note.");
+        const fact = await appendFact(store, "The proxy runs on port 8899.");
+        // An older core kept a note's index line in MEMORY.md: that id is still a note, not a fact.
+        await writeFile(
+            store.memoryFile,
+            `${await readMemoryText(store)}\n<!-- 2026-11-01T10:00:00Z [abcdabcd] -->\n#note [[notes/old.md]] An old index line\n`,
+        );
+        const before = await readMemoryText(store);
+
+        await assert.rejects(() => pinFact(store, note.id), /is the note notes\//);
+        await assert.rejects(() => pinFact(store, "abcdabcd"), /is the note notes\/old\.md/);
+        await assert.rejects(() => pinFact(store, "abcdef12"), /No fact with id abcdef12/);
+        await assert.rejects(() => pinFact(store, "not an id"), /8-character id/);
+        assert.equal(await readMemoryText(store), before, "a refused pin writes nothing");
+
+        // A malformed id never reaches the store, and a real fact still pins afterwards.
+        assert.match(await pinFact(store, fact.id), /Pinned/);
+    } finally {
+        await rm(folder, { recursive: true, force: true });
+    }
+});
+
+test("status counts the pinned facts on the facts line", async () => {
+    const { folder, store } = await tempStore();
+
+    try {
+        const saved = await appendFact(store, "The build uses npm workspaces.");
+        await appendFact(store, "Staging runs on the small host.");
+        await pinFact(store, saved.id);
+
+        assert.match(
+            await status(store),
+            /Facts budget: \d+ of 1200 characters, \d+ of 8 entries \(2 in the store\), 1 pinned/,
+        );
+    } finally {
+        await rm(folder, { recursive: true, force: true });
+    }
+});
+
 test("cap keeps a short text and cuts a long one, the marker inside the cap", async () => {
     assert.equal(cap("short"), "short");
 
@@ -175,6 +263,7 @@ test("status reports the counts and each budget without writing", async () => {
         const before = await status(store);
         assert.match(before, /Exists: false/);
         assert.match(before, /Facts budget: 0 of 1200 characters, 0 of 8 entries/);
+        assert.match(before, /0 pinned/);
         assert.match(before, /Note-title budget: 0 of 400 characters, 0 of 8 titles/);
         assert.match(before, /Nested budget: 0 of 400 characters, 0 of 6 banks/);
         assert.match(before, /Injected now: 0 characters/);
@@ -202,14 +291,14 @@ test("status reports a legacy pi-remember store without writing", async () => {
     }
 });
 
-test("the module registers 8 tools and the project_memory section", () => {
+test("the module registers 9 tools and the project_memory section", () => {
     const extension = create();
 
     assert.equal(extension.name, "pip-remember");
     assert.deepEqual(
         (extension.tools ?? []).map((tool) => tool.name),
         [
-            "memory_note", "memory_append", "memory_search", "memory_read",
+            "memory_note", "memory_append", "memory_pin", "memory_search", "memory_read",
             "memory_update", "memory_forget", "memory_restore", "memory_status",
         ],
     );

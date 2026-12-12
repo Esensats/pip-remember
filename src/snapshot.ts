@@ -12,6 +12,7 @@ import {
     describeCounts,
     discoverNestedStores,
     formatNestedStores,
+    isPinned,
     nestedBankReminder,
     noteReference,
     readCatalogueWithEntries,
@@ -166,7 +167,10 @@ function fitBlocks(
     return { text, chars: text.length, shown, total: blocks.length };
 }
 
-/** The facts, newest first: `MEMORY.md` is append-only, so the last entry is the newest. */
+/**
+ * The facts: the pinned ones first in file order, then the rest newest first (`MEMORY.md` is append-only, so the last
+ * entry is the newest). A tight budget drops from the tail, so a pinned fact keeps its slot.
+ */
 function selectFacts(catalogue: Catalogue): { text: string; chars: number; shown: number; total: number } {
     // A note's title has its own section; a `#note` line in MEMORY.md is not a second fact.
     const refs = new Set(catalogue.notes.map((note) => note.rel));
@@ -174,10 +178,28 @@ function selectFacts(catalogue: Catalogue): { text: string; chars: number; shown
         const ref = noteReference(entry);
         return ref === null || !refs.has(ref);
     });
-    const blocks = [...own].reverse().map((entry) => `${entry.meta ? `${entry.meta}\n` : ""}${entry.line}`);
+    const pinned = own.filter(isPinned);
+    const others = own.filter((entry) => !isPinned(entry)).reverse();
+    const ordered = [...pinned, ...others];
+    const blocks = ordered.map((entry) => `${entry.meta ? `${entry.meta}\n` : ""}${entry.line}`);
 
-    return fitBlocks(blocks, FACTS_CAP, FACTS_MAX, (omitted) =>
-        `[${String(omitted)} older fact${omitted === 1 ? "" : "s"} not shown: memory_read({query})]`);
+    return fitBlocks(blocks, FACTS_CAP, FACTS_MAX, (omitted) => {
+        // `blocks` holds the pinned facts first, so the kept prefix takes them before any other fact.
+        const kept = ordered.length - omitted;
+        const missingPinned = Math.max(0, pinned.length - kept);
+        const missingOthers = omitted - missingPinned;
+
+        if (missingPinned === 0) {
+            return `[${String(missingOthers)} older fact${missingOthers === 1 ? "" : "s"} not shown: memory_read({query})]`;
+        }
+
+        const parts = [
+            `${String(missingPinned)} pinned`,
+            ...(missingOthers === 0 ? [] : [`${String(missingOthers)} other`]),
+        ].join(" and ");
+
+        return `[${parts} fact${omitted === 1 ? "" : "s"} not shown: memory_read({query})]`;
+    });
 }
 
 /** The note titles, newest first. The body stays on disk: only its title, path and id are here. */
