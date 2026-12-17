@@ -265,6 +265,13 @@ test("each section keeps its own budget and drops whole entries", async () => {
         assert.match(view.text, /\[\d+ older facts? not shown: memory_read\(\{query\}\)\]/);
         assert.match(view.text, /\[\d+ older notes? not shown: memory_read\(\{query\}\)\]/);
         assert.match(view.text, /more \(memory_status\)/);
+        const nestedOmitted = /^- \+(\d+) more \(memory_status\)$/m.exec(view.text);
+        assert.ok(nestedOmitted, view.text);
+        assert.equal(
+            Number(nestedOmitted[1]),
+            view.usage.nested.total - view.usage.nested.shown,
+            "the section accounts for every bank it left out, including those past the 6-bank cap",
+        );
         assert.ok(view.usage.notes.shown > 0, "a full facts section does not empty the note section");
         assert.ok(view.usage.nested.shown > 0, "a full facts section does not empty the nested section");
         assert.ok(view.usage.nested.shown <= 6);
@@ -274,7 +281,7 @@ test("each section keeps its own budget and drops whole entries", async () => {
         const listing = await status(store);
         assert.match(listing, /Facts budget: \d+ of 1200 characters, \d+ of 8 entries \(10 in the store\)/);
         assert.match(listing, /Note-title budget: \d+ of 400 characters, \d+ of 8 titles \(10 in the store\)/);
-        assert.match(listing, /Nested budget: \d+ of 400 characters, \d+ of 6 banks \(\d+ found\)/);
+        assert.match(listing, new RegExp(`Nested budget: \\d+ of 400 characters, ${String(view.usage.nested.shown)} of 6 banks \\(${String(view.usage.nested.total)} found\\)`));
         assert.ok(view.usage.nested.total >= 6, "more banks exist than the budget shows");
     } finally {
         await rm(folder, { recursive: true, force: true });

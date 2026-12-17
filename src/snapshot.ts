@@ -8,14 +8,13 @@
  */
 import { dirname } from "node:path";
 import {
+    NESTED_SECTION_HEADER,
     SnapshotLedger,
     describeCounts,
     discoverNestedStores,
-    formatNestedStores,
     isPinned,
     nestedBankReminder,
     noteReference,
-    readCatalogueWithEntries,
     stateFromCatalogue,
     type Catalogue,
     type MemoryEntry,
@@ -26,6 +25,7 @@ import {
     type StorePaths,
 } from "@seangle/remember-core";
 import { HEADER } from "./actions.ts";
+import { readSafeCatalogue, type NoteProblem } from "./resilient.ts";
 
 /** The prompt section this module writes. */
 export const SECTION_KEY = "project_memory";
@@ -80,6 +80,8 @@ export interface SnapshotView {
     usage: SectionUsage;
     state: SnapshotState;
     nested: NestedScan;
+    /** Note files that could not be read; they are skipped, not fatal. */
+    problems: NoteProblem[];
 }
 
 const ledger = new SnapshotLedger({ maxChars: DELTA_CAP, maxSessions: 64 });
@@ -95,20 +97,21 @@ const emptyScan = (): NestedScan => ({ stores: [], visited: 0, truncated: false,
 /** Read the catalogue and the banks below the repository root; never throws. */
 export async function readView(store: StorePaths): Promise<SnapshotView> {
     const root = dirname(dirname(store.dir));
-    const [catalogue, nested] = await Promise.all([
-        readCatalogueWithEntries(store),
+    const [safe, nested] = await Promise.all([
+        readSafeCatalogue(store),
         discoverNestedStores(root, {
             dirName: ".agents",
             depth: NESTED_DEPTH,
             budgetMs: NESTED_BUDGET_MS,
         }).catch(emptyScan),
     ]);
-    const section = composeSection(catalogue, nested);
+    const section = composeSection(safe.catalogue, nested);
     return {
         text: section.text,
         usage: section.usage,
-        state: stateFromCatalogue(catalogue, nested),
+        state: stateFromCatalogue(safe.catalogue, nested),
         nested,
+        problems: safe.problems,
     };
 }
 
@@ -121,7 +124,7 @@ export async function readView(store: StorePaths): Promise<SnapshotView> {
 export function composeSection(catalogue: Catalogue, nested: NestedScan): { text: string; usage: SectionUsage } {
     const facts = selectFacts(catalogue);
     const notes = selectNotes(catalogue);
-    const nestedText = formatNestedStores(nearestFirst(nested), { maxChars: NESTED_CAP, maxStores: NESTED_MAX });
+    const nestedText = formatNested(nearestFirst(nested));
     const usage: SectionUsage = {
         facts: { chars: facts.chars, shown: facts.shown, total: facts.total },
         notes: { chars: notes.chars, shown: notes.shown, total: notes.total },
@@ -222,6 +225,36 @@ function nearestFirst(scan: NestedScan): NestedScan {
         depth(a.rel) - depth(b.rel) || a.rel.localeCompare(b.rel));
 
     return { ...scan, stores };
+}
+
+/**
+ * List the nearest banks inside the nested budget. The omission line counts every bank the section left out,
+ * including the ones beyond `NESTED_MAX` that the formatter never got to see.
+ */
+function formatNested(scan: NestedScan): string {
+    const total = scan.stores.length;
+    if (total === 0) return "";
+
+    const stores = scan.stores.slice(0, NESTED_MAX);
+    const header = "## Nested workspace memory\n" + NESTED_SECTION_HEADER + (scan.truncated ? " [scan incomplete]" : "");
+    const lines = stores.map((store) => `- ${store.rel} — ${describeCounts(store.facts, store.notes)}`);
+    const more = (omitted: number) => `- +${String(omitted)} more (memory_status)`;
+    const render = (kept: number): string => {
+        const omitted = total - kept;
+        const tail = omitted > 0 ? `\n${more(omitted)}` : "";
+        return `${header}\n${lines.slice(0, kept).join("\n")}${tail}`;
+    };
+    let kept = 0;
+
+    for (let candidate = 1; candidate <= lines.length; candidate++) {
+        if (render(candidate).length <= NESTED_CAP) kept = candidate;
+        else break;
+    }
+    if (kept === 0) {
+        const only = `${header}\n${more(total)}`;
+        return only.length <= NESTED_CAP ? only : "";
+    }
+    return render(kept);
 }
 
 /** Banks core's formatter listed, which it only shows as `- <rel> — <counts>` lines. */

@@ -14,10 +14,13 @@ import {
     forget,
     MAX_ENTRY,
     pinFact,
+    READ_CAP,
+    revise,
     search,
     status,
     view,
 } from "../src/actions.ts";
+import { EMPTY_SECTION } from "../src/snapshot.ts";
 import create from "../src/index.ts";
 import { storeFor } from "../src/store.ts";
 
@@ -205,6 +208,43 @@ test("cap keeps a short text and cuts a long one, the marker inside the cap", as
     assert.match(long, /\.\.\.\[truncated \d+ chars\]\.\.\./);
 });
 
+test("a long note read by id or path stays inside the 30,000-character cap", async () => {
+    const { folder, store } = await tempStore();
+
+    try {
+        const body = "n".repeat(35_000);
+        const note = await addNote(store, "Huge note", body);
+        const byId = await view(store, { id: note.id });
+        const byPath = await view(store, { path: note.path.replace(store.dir + "/", "") });
+
+        for (const result of [byId, byPath]) {
+            assert.ok(result.length <= READ_CAP, `${result.length} chars`);
+            assert.match(result, /\[truncated: showing \d+ of 35\d+ characters\./);
+        }
+        const shown = Number(/showing (\d+) of/.exec(byId)?.[1]);
+        assert.ok(shown > 0 && shown < body.length + 1, `${shown} shown`);
+    } finally {
+        await rm(folder, { recursive: true, force: true });
+    }
+});
+
+test("fact and note-title limits count characters the same way", async () => {
+    const { folder, store } = await tempStore();
+
+    try {
+        const saved = await appendFact(store, "😀".repeat(150));
+        assert.match(saved.text, /Saved/);
+        await assert.rejects(() => appendFact(store, "😀".repeat(151)), /302/);
+        await assert.rejects(() => revise(store, saved.id, "😀".repeat(151)), /300 characters/);
+
+        const note = await addNote(store, "😀".repeat(100), "A body.");
+        assert.match(note.text, /Saved/);
+        await assert.rejects(() => addNote(store, "😀".repeat(101), "A body."), /200 characters/);
+    } finally {
+        await rm(folder, { recursive: true, force: true });
+    }
+});
+
 test("a whole-catalogue read is capped and marks the cut", async () => {
     const { folder, store } = await tempStore();
 
@@ -266,7 +306,7 @@ test("status reports the counts and each budget without writing", async () => {
         assert.match(before, /0 pinned/);
         assert.match(before, /Note-title budget: 0 of 400 characters, 0 of 8 titles/);
         assert.match(before, /Nested budget: 0 of 400 characters, 0 of 6 banks/);
-        assert.match(before, /Injected now: 0 characters/);
+        assert.match(before, new RegExp(`Injected now: ${String(EMPTY_SECTION.length)} characters`));
         assert.equal(existsSync(store.memoryFile), false);
     } finally {
         await rm(folder, { recursive: true, force: true });

@@ -11,6 +11,8 @@ declare module "@seangle/remember-core" {
     export function isPinned(entry: MemoryEntry): boolean;
     export function withPin(meta: string | undefined, on: boolean): string | undefined;
     export function noteReference(entry: MemoryEntry): string | null;
+    export function findDuplicates(existing: MemoryEntry[], candidate: string): MemoryEntry[];
+    export function minuteStamp(date?: Date): string;
 
     export interface StorePaths {
         scope: Scope;
@@ -33,6 +35,7 @@ declare module "@seangle/remember-core" {
     export function parseEntries(text: string): MemoryEntry[];
     export function serializeEntries(entries: MemoryEntry[]): string;
     export function readMemoryText(store: StorePaths): Promise<string>;
+    export function slugifyTitle(title: string): string;
 
     export interface NoteMetadata {
         description: string;
@@ -50,6 +53,8 @@ declare module "@seangle/remember-core" {
 
     export function noteEntry(rel: string, metadata: NoteMetadata): MemoryEntry;
     export function readNotes(store: StorePaths): Promise<NoteRecord[]>;
+    export function readNoteHeader(path: string): Promise<NoteMetadata | null>;
+    export function serializeNote(metadata: NoteMetadata, body: string): string;
     export function readCatalogue(store: StorePaths): Promise<string>;
 
     export interface AppendResult {
@@ -213,6 +218,7 @@ declare module "@seangle/remember-core" {
         ms: number;
     }
 
+    export const NESTED_SECTION_HEADER: string;
     export function discoverNestedStores(root: string, options: NestedScanOptions): Promise<NestedScan>;
     export function invalidateNestedScan(root?: string): void;
     export function formatNestedStores(scan: NestedScan, options: { maxChars: number; maxStores?: number }): string;

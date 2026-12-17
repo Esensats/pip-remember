@@ -18,18 +18,29 @@ import {
     readCatalogue,
     readMemo,
     readMemoryText,
-    readNotes,
     resolveNotePath,
     restoreEntry,
     searchStores,
-    statMemory,
     updateMemo,
     withPin,
     writeNote,
     type StorePaths,
 } from "@seangle/remember-core";
-import { emptyScan, EMPTY_USAGE, FACTS_CAP, FACTS_MAX, NESTED_CAP, NESTED_MAX, NOTES_CAP, NOTES_MAX, readView } from "./snapshot.ts";
+import { emptyScan, EMPTY_SECTION, EMPTY_USAGE, FACTS_CAP, FACTS_MAX, NESTED_CAP, NESTED_MAX, NOTES_CAP, NOTES_MAX, readView, type SnapshotView } from "./snapshot.ts";
 import { detectMigrations } from "@seangle/remember-migrators";
+import {
+    appendEntrySafe,
+    forgetEntriesSafe,
+    isInvalidNoteError,
+    readMemoSafe,
+    readSafeCatalogue,
+    restoreEntrySafe,
+    scanNotes,
+    searchSafe,
+    statFromView,
+    updateMemoSafe,
+    writeNoteSafe,
+} from "./resilient.ts";
 import { ensureStore, storeError, withStore } from "./store.ts";
 
 /** One `MEMORY.md` entry: 300 characters at most. */
@@ -68,7 +79,7 @@ export async function addNote(
         throw new Error("Give the note a title.");
     }
 
-    if (Array.from(cleanTitle).length > 200) {
+    if (cleanTitle.length > 200) {
         throw new Error("A note title is 200 characters at most.");
     }
 
@@ -80,7 +91,10 @@ export async function addNote(
         await ensureStore(store);
 
         try {
-            const result = await writeNote(store, cleanTitle, body);
+            const result = await writeNote(store, cleanTitle, body).catch(async (error) => {
+                if (!isInvalidNoteError(error)) throw error;
+                return writeNoteSafe(store, cleanTitle, body);
+            });
             const rel = result.noteRel;
             const path =
                 result.notePath ??
@@ -129,7 +143,10 @@ export async function appendFact(
         await ensureStore(store);
 
         try {
-            const result = await appendEntry(store, clean);
+            const result = await appendEntry(store, clean).catch(async (error) => {
+                if (!isInvalidNoteError(error)) throw error;
+                return appendEntrySafe(store, clean);
+            });
 
             if (result.duplicate) {
                 const existing = result.existing?.[0];
@@ -162,7 +179,11 @@ export async function search(store: StorePaths, query: string): Promise<string> 
     }
 
     return withStore(store.dir, async () => {
-        const hits = await searchStores({ global: store, local: store }, clean, ["local"], SEARCH_LIMIT);
+        const hits = await searchStores({ global: store, local: store }, clean, ["local"], SEARCH_LIMIT)
+            .catch(async (error) => {
+                if (!isInvalidNoteError(error)) throw error;
+                return searchSafe(store, clean, SEARCH_LIMIT);
+            });
 
         if (hits.length === 0) {
             return "No match in this project's memory.";
@@ -186,7 +207,10 @@ export async function forget(store: StorePaths, input: string): Promise<string> 
         await ensureStore(store);
 
         try {
-            const result = await forgetEntries(store, id);
+            const result = await forgetEntries(store, id).catch(async (error) => {
+                if (!isInvalidNoteError(error)) throw error;
+                return forgetEntriesSafe(store, id);
+            });
 
             if (result.removed.length === 0) {
                 return `No entry or note with id ${id}.`;
@@ -283,7 +307,7 @@ export async function pinFact(store: StorePaths, input: string, on = true): Prom
             if (target.status !== "fact") {
                 const rel = target.status === "note"
                     ? target.rel
-                    : (await readNotes(store)).find((each) => each.metadata.id === id)?.rel;
+                    : (await scanNotes(store)).notes.find((each) => each.metadata.id === id)?.rel;
 
                 if (rel !== undefined) {
                     throw new Error(`[${id}] is the note ${rel}, not a fact: a pin marks a fact in MEMORY.md.`);
@@ -312,11 +336,27 @@ export async function pinFact(store: StorePaths, input: string, on = true): Prom
 /** The counts, the size of `MEMORY.md`, the bank list, and the budget of each section. Read-only. */
 export async function status(store: StorePaths): Promise<string> {
     return withStore(store.dir, async () => {
-        const stat = await statMemory(store);
-        const view = await readView(store).catch(() => ({ text: "", usage: EMPTY_USAGE, state: { facts: [], notes: [], nested: [] }, nested: emptyScan() }));
+        let view: SnapshotView;
+        let readFailed = false;
+
+        try {
+            view = await readView(store);
+        } catch {
+            readFailed = true;
+            view = {
+                text: "",
+                usage: EMPTY_USAGE,
+                state: { facts: [], notes: [], nested: [] },
+                nested: emptyScan(),
+                problems: [],
+            };
+        }
+
+        const stat = await statFromView(store, view);
         const legacy = await detectMigrations(legacySource(store), store.dir).catch(() => []);
         const { facts, notes, nested } = view.usage;
         const pinned = view.state.facts.filter(isPinned).length;
+        const injected = !readFailed && view.text === "" ? EMPTY_SECTION.length : view.text.length;
 
         return [
             `Store: ${store.dir}`,
@@ -328,8 +368,12 @@ export async function status(store: StorePaths): Promise<string> {
             `Facts budget: ${String(facts.chars)} of ${String(FACTS_CAP)} characters, ${String(facts.shown)} of ${String(FACTS_MAX)} entries (${String(facts.total)} in the store), ${String(pinned)} pinned`,
             `Note-title budget: ${String(notes.chars)} of ${String(NOTES_CAP)} characters, ${String(notes.shown)} of ${String(NOTES_MAX)} titles (${String(notes.total)} in the store)`,
             `Nested budget: ${String(nested.chars)} of ${String(NESTED_CAP)} characters, ${String(nested.shown)} of ${String(NESTED_MAX)} banks (${String(nested.total)} found)`,
-            `Injected now: ${String(view.text.length)} characters, the header included`,
+            `Injected now: ${String(injected)} characters, the header included`,
             `The section is frozen per conversation: later changes arrive as <system_reminder> blocks`,
+            ...(view.problems.length === 0 ? [] : [
+                `Unreadable notes: ${String(view.problems.length)}`,
+                ...view.problems.map((problem) => `  ${problem.rel} — ${problem.message}`),
+            ]),
             ...(view.nested.stores.length === 0 ? [] : (
                 [`Nested banks: ${String(view.nested.stores.length)} (scanned ${String(view.nested.visited)} director(ies) in ${String(view.nested.ms)} ms)`]
                     .concat(view.nested.stores.map((bank) => `  ${bank.rel} — ${String(bank.facts)} fact(s), ${String(bank.notes)} note(s)`))
@@ -357,13 +401,33 @@ export function cap(text: string, max = CATALOGUE_CAP): string {
     return cut.length <= max ? cut : cut.slice(0, max);
 }
 
-/** Cut a long body at the head and say so, so a huge note cannot flood the context. */
+/** Cut a long body at the head and say so, with the marker inside the cap. */
+function truncationMarker(shown: number, total: number): string {
+    return `\n[truncated: showing ${String(shown)} of ${String(total)} characters. Read it with an editor for the rest.]`;
+}
+
 function headCap(text: string, max = READ_CAP): string {
     if (text.length <= max) {
         return text;
     }
 
-    return `${text.slice(0, max)}\n[truncated: showing ${String(max)} of ${String(text.length)} characters. Read it with an editor for the rest.]`;
+    let shown = Math.max(0, max);
+    let marker = truncationMarker(shown, text.length);
+
+    for (let pass = 0; pass < 6; pass++) {
+        const next = Math.max(0, max - marker.length);
+        if (next === shown) break;
+        shown = next;
+        marker = truncationMarker(shown, text.length);
+    }
+
+    if (shown + marker.length > max) {
+        shown = Math.max(0, max - marker.length);
+        marker = truncationMarker(shown, text.length);
+    }
+
+    const result = `${text.slice(0, shown)}${marker}`;
+    return result.length <= max ? result : result.slice(0, max);
 }
 
 export interface ReadArgs {
@@ -385,18 +449,28 @@ export async function view(store: StorePaths, args: ReadArgs): Promise<string> {
 
     return withStore(store.dir, async () => {
         if (args.id !== undefined && args.id !== "") {
-            const memo = await readMemo({ global: store, local: store }, oneLine(args.id), ["local"]);
+            const memoId = oneLine(args.id);
+            const memo = await readMemo({ global: store, local: store }, memoId, ["local"])
+                .catch(async (error) => {
+                    if (!isInvalidNoteError(error)) throw error;
+                    return readMemoSafe(store, memoId);
+                });
 
             if (memo.status === "error") {
                 throw new Error(memo.message);
             }
 
             const head = `${memo.entry.meta ?? ""}\n${memo.entry.line}`;
-            const body = memo.noteText === undefined
-                ? ""
-                : `\n\n## Note: ${memo.noteRel ?? ""}\n\n${headCap(memo.noteText)}`;
 
-            return `${head}${body}`.trim();
+            if (memo.noteText === undefined) {
+                return head.trim();
+            }
+
+            const noteHead = `${head}\n\n## Note: ${memo.noteRel ?? ""}\n\n`;
+
+            if (noteHead.length >= READ_CAP) return noteHead.slice(0, READ_CAP);
+
+            return `${noteHead}${headCap(memo.noteText, READ_CAP - noteHead.length)}`.trim();
         }
 
         if (args.path !== undefined && args.path !== "") {
@@ -406,10 +480,16 @@ export async function view(store: StorePaths, args: ReadArgs): Promise<string> {
                 throw new Error(resolved.message);
             }
 
-            return `## Note: ${resolved.rel}\n\n${headCap(await readFile(resolved.absPath, "utf8"))}`;
+            const prefix = `## Note: ${resolved.rel}\n\n`;
+            const text = await readFile(resolved.absPath, "utf8");
+
+            return `${prefix}${headCap(text, Math.max(0, READ_CAP - prefix.length))}`;
         }
 
-        const all = await readCatalogue(store);
+        const all = await readCatalogue(store).catch(async (error) => {
+            if (!isInvalidNoteError(error)) throw error;
+            return (await readSafeCatalogue(store)).catalogue.text;
+        });
 
         if (args.query === undefined || args.query.trim() === "") {
             return all.trim() === "" ? "This project's memory is empty." : cap(all);
@@ -441,7 +521,10 @@ export async function revise(store: StorePaths, id: string, content: string): Pr
         await ensureStore(store);
 
         try {
-            const result = await updateMemo(store, memoId, content);
+            const result = await updateMemo(store, memoId, content).catch(async (error) => {
+                if (!isInvalidNoteError(error)) throw error;
+                return updateMemoSafe(store, memoId, content);
+            });
 
             if (result.status === "error") {
                 throw new Error(result.message);
@@ -472,7 +555,10 @@ export async function restore(store: StorePaths, recoveryId: string): Promise<st
             ["local"],
             undefined,
             async (target) => ensureStore(target),
-        );
+        ).catch(async (error) => {
+            if (!isInvalidNoteError(error)) throw error;
+            return restoreEntrySafe(store, id);
+        });
 
         if (result === null) {
             return `No recovery record with id ${id} in this project's memory.`;
